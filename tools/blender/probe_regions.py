@@ -1,6 +1,6 @@
-"""Probe only (dwarf variants study, assets/concept/dwarf-variants/ETUDE.md): derives colour-region
+"""From the dwarf variants study (assets/concept/dwarf-variants/ETUDE.md): derives colour-region
 masks from the dwarf's baked Tripo texture, with no hand painting, and writes
-godot/probes/dwarf_regions.png for godot/probes/variants.gd. Headless:
+godot/probes/dwarf_regions.png, the mask of the character creator's legacy_miner. Headless:
 
     blender -b --factory-startup -P tools/blender/probe_regions.py
 
@@ -8,7 +8,7 @@ Each pixel of the base colour is classified by hue, saturation and value (sRGB a
 R = beard and hair (bright saturated orange), G = tunic (crimson), B = skin (light, weakly
 saturated peach). Soft edges (smoothstep), then a 5x5 box blur against speckle. Prints each
 region's share of the texture and its mean colour, which the shader uses as the reference to
-keep the shading when it recolours. Not used by the game.
+keep the shading when it recolours.
 """
 
 import os

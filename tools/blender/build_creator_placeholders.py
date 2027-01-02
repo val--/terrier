@@ -232,7 +232,7 @@ def main():
             bpy.data.objects.remove(obj)
     bpy.data.objects.remove(body)
 
-    # Rigid pieces, sized from the dwarf at rest (the same shapes as godot/probes/variants.gd).
+    # Rigid pieces, sized from the dwarf at rest.
     bone = lambda b: arm.data.bones[b].head_local
     head_z = bone("Head").z
     top_lo, top_hi = bounds([v for v in verts if v.z > head_z])  # helmet and skull

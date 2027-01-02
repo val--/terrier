@@ -130,9 +130,9 @@ Pour l'apparence des femmes, je ne tranche pas. Trois options, toutes compatible
 
 ## Résultats des sondes
 
-Sondes : `godot/probes/variants.tscn`, `variants.gd`, `body_shape.gd`, `variant_body.gdshader`,
-et `dwarf_regions.png` (produit par `tools/blender/probe_regions.py`). Le jeu, `main.tscn` et les
-clips ne sont pas touchés (fichiers de `godot/` vérifiés inchangés). Rendu sous xvfb :
+Sondes (supprimées le 2 janvier 2027, voir l'historique git) : `godot/probes/variants.tscn`, `variants.gd`,
+`body_shape.gd`, `variant_body.gdshader` ; reste `dwarf_regions.png`, dont se sert le créateur (produit par `tools/blender/probe_regions.py`). Le jeu, `main.tscn` et les
+clips ne sont pas touchés (fichiers de `godot/` vérifiés inchangés). Rendu d'alors, sous xvfb :
 `tools/xvfb-godot --path godot res://probes/variants.tscn -- --out="$PWD/out/variants"`.
 
 Les planches sont dans `out/variants/` (ignoré par git) et copiées dans [probes/](probes/). Dans
@@ -239,7 +239,7 @@ Text-to-image seedream_v4 en 2048², 6 appels à 5 crédits. Solde Tripo : 845 a
 | [male-b](base-v2/male-b.png) | Bonne. Barbe courte fixe, pieds nus. Sert de référence pour la première pièce barbe. |
 | [female-b](base-v2/female-b.png) | **Recommandée (femme).** Cheveux ras, débardeur et short, visage doux, pieds nus, mains nettes. |
 | [female-a-v2](base-v2/female-a-v2.png) | Secours. Bottes, mains nettes, mais mâchoire carrée (lit « homme ») et haut et short fondus en un bloc. |
-| [male-a-v1-rejected](base-v2/male-a-v1-rejected.png), [female-a-v1-rejected](base-v2/female-a-v1-rejected.png) | Rejetées : 1024 px, T-pose, doigts en moufle. Refaites en excluant la T-pose. |
+| male-a-v1-rejected, female-a-v1-rejected (images supprimées le 2 janvier 2027) | Rejetées : 1024 px, T-pose, doigts en moufle. Refaites en excluant la T-pose. |
 
 Les 4 images gardées ont le rendu lisse de jouet en vinyle de miner A, sans facettes.
 
