@@ -71,6 +71,7 @@ extends Node
 ## with `--hours-only`, only hours.gd (126, the day and the night; in no other run);
 ## with `--order-frames-only`, only order_frames.gd (131, the orders' markers drawn in the same order every time; in no other run);
 ## with `--wall-sides-only --world=128`, only wall_sides.gd (132, a cliff dug by the side of its blocks, from the level over them; in no other run);
+## with `--block-breaks-only --world=128`, only block_breaks.gd (133, a block that breaks, through the eyes of who digs it; in no other run);
 ## with `--level-hold-only`, only level_hold.gd (105, the column under the pointer kept through the levels; in no other run);
 ## with `--smooth-only`, only smooth.gd (95, walls worked smooth and their torches; in no other run);
 ## with `--caps-only`, only caps.gd (no shot: the caps kept of the levels left; in no other run);

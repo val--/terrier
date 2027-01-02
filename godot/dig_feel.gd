@@ -100,7 +100,7 @@ const BULGE := 0.06  # the block's overlay grows by this at the flash peak
 const LAMPLIT := Vector3(1.22, 0.98, 0.66)
 const BITE_TIME := 0.09  # seconds a bite takes to open
 ## Pieces that come off as big as the bites: on a hit, on the break.
-const CHUNKS_HIT := 2
+const CHUNKS_HIT := 4
 const CHUNKS_BREAK := 7
 const CHUNK_SIZE := Vector2(0.17, 0.27)
 

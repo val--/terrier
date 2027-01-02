@@ -7,6 +7,11 @@ render_mode unshaded, blend_mix, depth_draw_never, cull_back, shadows_disabled, 
 const int BITES = 8;
 // How far a raw wall stands out of the block at most (mesher.rs ROUGH_ROCK): the box goes that far.
 const float ROUGH = 0.25;
+// How far into the block the bites have gone by the last hit.
+const float SINKS = 0.2;
+// The broken rock beside the wall's own face: no paler, and darker the deeper. Paler, it read as stones stuck on the block, one more a hit.
+const vec3 BROKEN = vec3(0.56, 0.53, 0.49);
+const float DEEPEST = 0.2;
 #include "res://eyes.gdshaderinc"
 
 // Hits landed / hits needed, 0 to 1, as shown: it catches up with each hit.
@@ -52,7 +57,8 @@ vec4 bite(int i) {
 	vec3 at = struck + (along * cos(turn) + up * sin(turn)) * off;
 	at = clamp(at, vec3(-0.5), vec3(0.5));
 	float grown = clamp(damage * float(BITES + 1) - n, 0.0, 1.0) * (1.0 + 0.45 * damage);
-	return vec4(at + side * 0.04, (i == 0 ? 0.24 : 0.19 + 0.09 * h.z) * grown);
+	// They sink in as it goes: the whole front of the block is eaten away.
+	return vec4(at + side * (0.04 - SINKS * damage), (i == 0 ? 0.24 : 0.19 + 0.09 * h.z) * grown);
 }
 
 // The six ways across a dodecahedron: a bite is one, its sides at uneven distances, so that it breaks along flat facets.
@@ -157,15 +163,17 @@ void fragment() {
 		}
 		float edge;
 		if (inside) {
-			vec3 cell = facet(q * 6.0 + seed, edge);
+			vec3 cell = facet(q * 3.5 + seed, edge);
 			vec3 h = hash3(cell + 3.0);
-			vec3 n = normalize(back + (h - 0.5) * 0.7);
-			float deep = clamp(length(q - p) * 2.2, 0.0, 1.0);
-			float shade = 0.24 + 0.62 * max(n.y, 0.0) + 0.42 * max(dot(n, normalize(side + vec3(0.6, 0.3, 0.25))), 0.0);
-			shade *= mix(1.1, 0.42, deep) * mix(0.88, 1.12, h.y);
-			// A pale lip of fresh rock where it broke.
-			float lip = 1.0 - smoothstep(0.0, 0.03, length(q - p));
-			color = rock * (shade + 0.35 * lip);
+			vec3 n = normalize(back + (h - 0.5) * 0.45);
+			// By how far in from the block's face, not along the look: aslant, the near edge of a hole was as dark as its bottom.
+			float deep = clamp((0.5 - dot(q, side)) * 2.0, 0.0, 1.0);
+			// Lit from where one looks, as the lamp on his hat does, and a little from over it.
+			float shade = 0.26 + 0.6 * max(dot(n, -dir), 0.0) + 0.3 * n.y;
+			shade = max(shade, 0.08) * mix(1.0, DEEPEST, sqrt(deep)) * mix(0.9, 1.1, h.y);
+			// A thin lip of fresh rock where it broke.
+			float lip = 1.0 - smoothstep(0.0, 0.02, length(q - p));
+			color = rock * BROKEN * (shade + 0.3 * lip);
 			a = 1.0;
 		} else {
 			facet(p * 3.4 + seed, edge);

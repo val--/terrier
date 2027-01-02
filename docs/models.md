@@ -63,10 +63,10 @@ of that file.
 - Dwarf: squash at impact (9 %, 13 % on a break) with a springy rebound, and a 4 % stretch while
   the pick is cocked, on a `Body` pivot at the feet over the clip (the clip and rig are unchanged).
 - Struck block: it crumbles, in the 3D view and before the dwarf's own eyes. A box round it (`dig_block.gdshader`, unshaded, alpha) finds by a short ray
-  the bites taken out of it, more and bigger with each hit (`damage`), the first where the pickaxe lands, and paints the broken rock at their back, along flat facets, with cracks
+  the bites taken out of it, more and bigger with each hit (`damage`), the first where the pickaxe lands, going into the block as a whole (`SINKS`), and paints the broken rock at their back, darker than the wall and darker the deeper (`BROKEN`, `DEEPEST`: paler, they read as stones stuck on it), along flat facets, with cracks
   round them: the ground's mesh is not touched, so a block costs one small draw while it is dug. A flash and a slight bulge on each hit; gone at the
   break. A ramp has cracks alone, on a wedge.
-- Pieces as big as the bites come off with the chips, 2 a hit and 7 on the break (`CHUNKS_HIT`).
+- Pieces as big as the bites come off with the chips, 4 a hit and 7 on the break (`CHUNKS_HIT`).
 - Struck over him: grit and a veil of dust come down from the block's foot (`_spawn_grit`), or from the level cut when that hides the block, so that one sees
   what he is at.
 - 2D map: the cell flashes on a hit, stronger and growing on a break (one `ColorRect`).
