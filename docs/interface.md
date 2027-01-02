@@ -125,8 +125,8 @@ unknown's black and the lower ground's near-black alike. It has no legend row.
   (`shots/trees.gd`, `48*.png`).
 - While the map is shown full screen, 3D rendering is off (`Viewport.disable_3d`) and chunk meshes are not
   rebuilt; changes made meanwhile are rebuilt when you switch back. The terrain (blocks, trees,
-  boulders) is one canvas item, repainted only when the level or a block changes; orders, items,
-  dwarves and the hover are drawn over it each frame
+  boulders) is one canvas item, repainted only when the level or a block changes; orders and items near what is
+  shown are drawn over it when they change, those that blink, the dwarves and the hover each frame
   (`cargo test --release -p terrier-gd map_paint_timing -- --ignored --nocapture`, see
   ["Performance"](performance.md)).
 - The blink (table above) is drawn in that per-frame pass, so it repaints nothing more: which

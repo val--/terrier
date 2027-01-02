@@ -442,6 +442,23 @@ debug build, one run each; `--bench-busy` at 1280 x 720, `--bench-play` at 1846 
 
 At 256 the frames where a block goes pass the 16.7 ms of 60 fps. With 3 dwarves the median at 128 was 2.9 ms.
 
+A busy colony again, later that day (`--bench-busy --world=192`, same machine and build, two runs each in turn), the whole frame in ms, mean / 95th
+percentile, before and after the debris of the digs in Rust (`debris.rs`), one skin for the clothes and the body (`dwarf_rig.gd` `_shared_skin`),
+nothing placed again that did not move, the map's orders and items out of sight left out (`view2d.rs` `Near`), and a block dug looked at by its tile
+(`tall.rs` `Block`):
+
+| dwarves | before | after |
+|---|---|---|
+| 10 | 6.7 / 10.3 | 5.8 / 8.2 |
+| 30 | 15.2 / 22.2 | 13.6 / 19.8 |
+| 50 | 23.1 / 32.2 | 20.6 / 28.4 |
+
+Where the median frame goes with 50 dwarves, 19 ms: 7.5 in the `_process` of all nodes (main's loop 4.6), 3.7 in the bones and what poses them after
+the clips (posture, feet, clearance and face 2, the rest their skeletons), 7 in the drawing (the HUD 1.7, the dwarves 1.9, the sun's shadows 0.5).
+No part stands out any more: following a dwarf costs 29 us, his clip 17, his gestures 9, and no question to the sim more than 2.2.
+gdext's lighter checks (`safeguards-dev-balanced`) change nothing. **A bench that prints a line a frame measures the printing**: 27 ms each when the output goes
+to a file, and the same for Godot's own errors.
+
 Recommended before that, with the sim unoptimised and then not (16 Dec 2026), `--world=128`: at its opening zoom the map is 1741 px square, so it fills a
 1280 x 720 window and nearly a 1846 x 1160 one; a new game's world takes about 0.12 s (generation and meshes), a dig
 order 2 ms and the worst tick about 10 ms (50 dwarves with 200 orders queued; 17 and 60 ms

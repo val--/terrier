@@ -9,15 +9,14 @@ Work through these in order. Keep the same seed, orders and recorded states for 
 For each speed change, alternate the old and new versions at least twice each on the same machine ([performance.md](performance.md)).
 If a suspected cost is small, record the result and move on. The margin aimed at and the machines are in [Speed](#speed).
 
-1. **Reduce the cost of drawing dwarves**, the largest part of a busy frame. Profile scripts, bones and draw calls with 30 and 50 at work
-   before choosing what to change. Check the same scenes and golden pictures before and after. Leave motion and stutter for judgement in play.
-2. **A few plain sounds**: the pickaxe, a tree falling, footsteps; then wind and birds by day, crickets at night. The game has none. Made here, or downloaded once the owner agrees.
-3. **Simplify interruptions and needs**, just before the first new activity (berries, sleep at night), which will show what it has to allow.
+1. **A few plain sounds**: the pickaxe, a tree falling, footsteps; then wind and birds by day, crickets at night. The game has none. Made here, or downloaded once the owner agrees.
+2. **Simplify interruptions and needs**, just before the first new activity (berries, sleep at night), which will show what it has to allow.
    Give each activity one place to say when it can stop, what progress it keeps and what it releases.
    Check eating, sleeping and resuming work, including a save and reload.
 
 Put off, as the measurements do not point there:
 
+- **The cost of drawing dwarves**: profiled and cut by a tenth on 2 January 2027; what is left is in small pieces. To take up again if a slower machine or more dwarves ask for it.
 - **Assigning tasks** (`assign_among`): with 50 dwarves and 200 orders at 192, a whole tick takes 0.3 ms on average, 7 at worst (release, one run, 2 January 2027).
   With 3,400 orders the mean stays at 1 ms; only the tick after such an order is long, 15 ms at 192 with 50 dwarves, 6 with 10.
   If it is taken up: count the pairs formed, sorted and tried; the same dwarves must take the same orders, ties included.
@@ -47,18 +46,17 @@ None keeps the game from being played.
 The measurements are in [`performance.md`](performance.md). These observations support the [priorities above](#next).
 
 Measured on the owner's desktop (Ryzen 9 5950X, RTX 4070), which is fast: a comfortable margin stands for slower machines. Proposed aim: in
-`--bench-busy` at 192 with 10 dwarves, 95 frames in 100 under 8 ms, half of the 16.7 of 60 a second (11 on 2 January 2027).
+`--bench-busy` at 192 with 10 dwarves, 95 frames in 100 under 8 ms, half of the 16.7 of 60 a second (8.2 on 2 January 2027).
 A second machine may serve as the slow one: Linux, Core i7-2600K, RTX 2060 SUPER. Nothing was run there yet.
 
-- **The dwarves**: with 30 at work, some 10 of the 13.5 ms a frame are theirs, spread over their pieces, bones and scripts. In the scripts: `_rest` and `_place_marker` (`dwarf_view.gd`), `_look_about` and `_tell` (`gestures.gd`), 0.2 to 0.3 ms each for the 30. Each piece worn is a draw in every pass.
-- **A block that goes** in a wide world: the map's repaint and the cut's caps grow with the whole level.
+- **The dwarves**: with 30 at work, most of the 13.6 ms a frame are theirs, spread over their pieces, bones and scripts ([where it goes](performance.md#world-size)). Each piece worn is a draw in every pass; one bound to the same bones as the body costs no more bones. The eyebrows bind three fewer and have a skin of their own.
+- **A block that goes**: 5 to 8 ms at 192, of which 1.1 for each chunk meshed again (one to several) and 1 for the cut's caps. What still grows with the whole level: the tall rooms (0.3) and the hills (0.4).
 - A click on rock nobody reaches works out where the dwarves could walk with every order done: 5 ms at 192, 9 at 256. Finding a bed takes 2 to 3.5 ms.
 - The lamps: each pixel goes through all of them (up to 40). A list by tile of the screen would spare it, but a lamp forgotten would draw a hard line. Measure first.
 
 Never measured:
 
 - many lamps (`--bench-play --dwarves=50`), a dwarf's view open (`--bench-play --eye --down=8`), the morning mist (`--bench-play --hour=7`);
-- a game with several thousand orders, in Godot (the simulation alone is measured);
 - what the game draws from a battery.
 
 Put aside for now by the owner (2 January 2027): the game on his laptop (Intel graphics), not measured since the shadows are 4096 pixels wide.
