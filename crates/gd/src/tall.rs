@@ -51,12 +51,42 @@ struct Column {
     floor: Option<u8>,
     /// Whether it has one.
     stands: bool,
+    block: Block,
+}
+
+/// What the shaders are told of a column's block on the shown level, and who looks for torches.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Block {
+    pub full: bool,
+    pub step: bool,
+    pub ladder: bool,
+    /// Known, in the world and not full.
+    pub open: bool,
+    /// A torch hangs on it, burning or not.
+    pub torch: bool,
+}
+
+impl Block {
+    fn new(world: &World, known: &Known, p: Pos) -> Self {
+        let inside = world.in_bounds(p);
+        let full = inside && world.is_full(p);
+        Self {
+            full,
+            step: world.is_step(p),
+            ladder: world.is_ladder(p),
+            open: inside && !full && known.contains(p),
+            torch: world.block(p).torch().is_some(),
+        }
+    }
 }
 
 impl Column {
     fn new(world: &World, known: &Known, p: Pos) -> Self {
         let size = world.size();
-        let mut column = Self::default();
+        let mut column = Self {
+            block: Block::new(world, known, p),
+            ..Self::default()
+        };
         let free = |p: Pos| {
             world.in_bounds(p) && known.contains(p) && (world.is_air(p) || world.is_ladder(p))
         };
@@ -147,6 +177,11 @@ impl Columns {
             sunk,
             ..heights_of(world, known, level, &columns)
         }
+    }
+
+    /// The blocks of the level `heights` was last asked for, row by row, x first.
+    pub fn blocks(&self) -> impl ExactSizeIterator<Item = Block> + '_ {
+        self.columns.iter().map(|column| column.block)
     }
 
     fn look(&mut self, world: &World, known: &Known, area: Area) {
@@ -467,6 +502,10 @@ mod tests {
                     columns.heights(&w, &known, level, &[], &stamps) == all,
                     "{p:?} seen from {level}"
                 );
+                let blocks = (0..size.z)
+                    .flat_map(|z| (0..size.x).map(move |x| Pos::new(x, level, z)))
+                    .map(|p| Block::new(&w, &known, p));
+                assert!(columns.blocks().eq(blocks), "{p:?}, the blocks of {level}");
                 tall = tall.max(all.heights.iter().filter(|&&high| high > 0).count());
             }
         }

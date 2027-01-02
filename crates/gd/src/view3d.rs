@@ -1867,16 +1867,13 @@ impl TerrierView {
         (self.cut_material).set_shader_parameter("has_stairs", &has_stairs);
         (self.cap_material).set_shader_parameter("has_stairs", &has_stairs);
         let size = world.size();
-        let bytes: Vec<u8> = (self.tall.heights.iter().enumerate())
-            .flat_map(|(i, &high)| {
-                let p = Pos::new(i as i32 % size.x, level, i as i32 / size.x);
+        let cells = self.tall.heights.iter().zip(&self.tall.stairs);
+        let bytes: Vec<u8> = (cells.zip(self.columns.blocks()))
+            .flat_map(|((&high, &stairs), block)| {
                 // Its own stairs are seen through their door: the wall beside them opened on them, notched, its foot's contour bare.
-                let open = world.in_bounds(p)
-                    && known.contains(p)
-                    && !world.is_full(p)
-                    && !(world.is_step(p) && self.tall.stairs[i] == tall::STAIRS);
+                let open = block.open && !(block.step && stairs == tall::STAIRS);
                 let on = |yes: bool| 255 * u8::from(yes);
-                [high, on(world.is_ladder(p)), on(open), self.tall.stairs[i]]
+                [high, on(block.ladder), on(open), stairs]
             })
             .collect();
         let bytes = PackedByteArray::from(bytes);
@@ -1910,7 +1907,7 @@ impl TerrierView {
     }
 
     /// Brings `solid` up to date: the full blocks of `level` (a ramp or a ladder lets light by), and
-    /// `torches`.
+    /// `torches`. After `update_tall`, which looked through `columns`.
     fn update_solid(&mut self, world: &World, version: u64, level: i32) {
         let size = world.size();
         let same_size = (self.solid_map.as_ref())
@@ -1921,9 +1918,14 @@ impl TerrierView {
         self.solid_of = Some((version, level));
         // Those of the level, and of the rooms whose floor is lower, down to it (`tall::sunk`).
         let down = i32::from(self.tall.sunk.iter().copied().max().unwrap_or(0));
-        self.hung = (level - down..=level)
+        let lower = (level - down..level)
             .flat_map(|y| (0..size.z).map(move |z| (y, z)))
-            .flat_map(|(y, z)| (0..size.x).map(move |x| Pos::new(x, y, z)))
+            .flat_map(|(y, z)| (0..size.x).map(move |x| Pos::new(x, y, z)));
+        let place = |i: usize| Pos::new(i as i32 % size.x, level, i as i32 / size.x);
+        let here = (self.columns.blocks().enumerate())
+            .filter(|(_, block)| block.torch)
+            .map(|(i, _)| place(i));
+        self.hung = (lower.chain(here))
             .filter_map(|p| Some((p, world.block(p).torch()?)))
             .filter(|&(p, side)| {
                 p.y == level || level - p.y <= self.tall.sunk_at(size, side.step(p, 0))
@@ -1932,14 +1934,9 @@ impl TerrierView {
         self.torches = (self.hung.iter().copied())
             .filter(|&(p, _)| world.block(p).hung_torch().is_some_and(|t| t.lit))
             .collect();
-        let bytes: Vec<u8> = (0..size.z)
-            .flat_map(|z| (0..size.x).map(move |x| Pos::new(x, level, z)))
-            .map(|p| {
-                // The stairs of a tall room stand in its light, and so does their door (`update_tall`).
-                let stairs = self.tall.stairs.get((p.z * size.x + p.x) as usize);
-                let stands = stairs.is_none_or(|&s| s == 0);
-                255 * u8::from(stands && world.in_bounds(p) && world.is_full(p))
-            })
+        // The stairs of a tall room stand in its light, and so does their door (`update_tall`).
+        let bytes: Vec<u8> = (self.columns.blocks().zip(&self.tall.stairs))
+            .map(|(block, &stairs)| 255 * u8::from(stairs == 0 && block.full))
             .collect();
         let fronts: Vec<(i32, i32)> = (self.torches.iter())
             .map(|&(p, side)| side.step(p, 0))
