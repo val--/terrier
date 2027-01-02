@@ -4,10 +4,13 @@
 //! and there. All low, in facets as the trees, and unlike what the game counts: the stones lie flat and
 //! green, half sunk (those dug stand up, pale grey), the stumps are grey and rotten.
 
+use std::sync::LazyLock;
+
 pub use terrier_sim::wild::{Wild, on_a_way, wild};
 use terrier_sim::wild::{bears, hash, share};
 use terrier_sim::{CHUNK_SIZE, Pos};
 
+use crate::bushes::BUSHES;
 use crate::mesher::{GRASS_ALPHA, MeshData, cross};
 use crate::palette::block_color;
 
@@ -47,6 +50,10 @@ const PETALS: [[f32; 3]; 4] = [
 ];
 /// Redder than an order's orange, and than anything else on the meadow.
 const BERRIES: [[f32; 3]; 2] = [[0.80, 0.10, 0.16], [0.68, 0.06, 0.17]];
+/// The heart of a blossom.
+const EYE: [f32; 3] = [0.93, 0.74, 0.28];
+/// The modelled light is that of the sky alone, darker than the greens are meant.
+const LEAF_LIGHT: f32 = 1.15;
 const STEM: [f32; 3] = [0.36, 0.55, 0.25];
 const MOSSY: [[f32; 3]; 2] = [[0.45, 0.50, 0.42], [0.41, 0.49, 0.34]];
 const ROTTEN_BARK: [f32; 3] = [0.33, 0.29, 0.24];
@@ -128,59 +135,41 @@ pub fn add_wild(mesh: &mut MeshData, p: Pos, what: Wild, ripe: bool) {
     }
 }
 
-const BERRIES_A_TUFT: u32 = 5;
-const BERRY: f32 = 0.04;
+const BERRY: f32 = 0.031;
 
-/// A few low tufts round a taller one, their rims ragged as the trees' are (`tools/blender/make_trees.py`).
+/// One of the modelled ones (`bushes.rs`), turned its own way.
 fn bush(on: &mut Ground, r: &impl Fn(u32) -> f32, ripe: bool) {
+    let model = &BUSHES[hash(on.p.x, on.p.z, 113) as usize % BUSHES.len()];
     let leaf = LEAVES[hash(on.p.x, on.p.z, 112) as usize % LEAVES.len()];
-    on.shade(0.33);
-    let round = 3 + hash(on.p.x, on.p.z, 113) % 2;
-    let turn = std::f32::consts::TAU * r(114);
-    let high = 0.30 + 0.06 * r(121);
-    let petal = bears(on.p).then(|| BLOSSOM[hash(on.p.x, on.p.z, 120) as usize % BLOSSOM.len()]);
-    for k in 0..=round {
-        let a = turn + std::f32::consts::TAU * (k as f32 + 0.3 * r(180 + k)) / round as f32;
-        let ([x, z], up, wide, tall, light) = if k == round {
-            ([0.02, 0.0], 0.10, 0.21, high - 0.10, 1.12)
-        } else {
-            let size = 0.8 + 0.3 * r(115 + k);
-            let at = [a.cos() * 0.17, a.sin() * 0.17];
-            (at, 0.0, 0.18 * size, 0.18 * size, 0.90 + 0.10 * r(185 + k))
-        };
-        on.tuft(
-            [x, up, z],
-            [wide, tall],
-            leaf.map(|c| c * light),
-            122 + 10 * k,
+    on.shade(0.36);
+    let (sin, cos) = (std::f32::consts::TAU * r(114)).sin_cos();
+    let size = 0.88 + 0.12 * r(121);
+    let turn = |[x, y, z]: [f32; 3]| [x * cos - z * sin, y, x * sin + z * cos];
+    let put = |at: [f32; 3]| turn(at).map(|v| v * size);
+    for corners in &model.leaves {
+        // Yellower in the light, bluer in the shade.
+        let colors = corners.map(|c| {
+            let warm = c.light - 0.8;
+            let tint = [1.0 + 0.35 * warm, 1.0, 1.0 - 0.25 * warm];
+            std::array::from_fn(|k| (leaf[k] * tint[k] * c.light * LEAF_LIGHT).min(1.0))
+        });
+        on.push_each(
+            corners.map(|c| put(c.at)),
+            corners.map(|c| turn(c.normal)),
+            colors,
         );
-        if ripe && petal.is_some() {
-            for b in 0..BERRIES_A_TUFT {
-                let t = a + std::f32::consts::TAU * (b as f32 + 0.5 * r(190 + k))
-                    / BERRIES_A_TUFT as f32;
-                // On its leaves, halfway down them.
-                let (d, y) = if b % 2 == 0 {
-                    (0.80, 0.62)
-                } else {
-                    (0.56, 0.90)
-                };
-                let berry = BERRIES[(b % 2) as usize];
-                on.berry(
-                    [
-                        x + t.cos() * d * wide,
-                        up + tall * y,
-                        z + t.sin() * d * wide,
-                    ],
-                    berry,
-                );
-            }
-        } else if let Some(petal) = petal {
-            let (t, d) = (a + 0.6, 0.5 * wide);
-            on.flower(
-                [x + t.cos() * d, up + tall * 0.9, z + t.sin() * d],
-                0.028,
-                petal,
-            );
+    }
+    if !bears(on.p) {
+        return;
+    }
+    let petal = BLOSSOM[hash(on.p.x, on.p.z, 120) as usize % BLOSSOM.len()];
+    for (k, &(at, bunch)) in model.berries.iter().enumerate() {
+        let at = put(at);
+        let out = unit([at[0], at[1] - 0.08, at[2]]);
+        if ripe {
+            on.berry(at, out, BERRIES[(k + bunch as usize) % BERRIES.len()]);
+        } else if k % 3 != 2 {
+            on.blossom(at, out, petal);
         }
     }
 }
@@ -258,6 +247,43 @@ fn stump(on: &mut Ground, r: &impl Fn(u32) -> f32) {
     }
 }
 
+fn unit(v: [f32; 3]) -> [f32; 3] {
+    let long = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+    v.map(|x| x / long)
+}
+
+/// A point on the far side of `at` from `out`.
+fn behind(at: [f32; 3], out: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| at[i] - out[i])
+}
+
+/// The twenty faces of a ball of radius 1.
+static BALL: LazyLock<Vec<[[f32; 3]; 3]>> = LazyLock::new(|| {
+    let g = (1.0 + 5f32.sqrt()) / 2.0;
+    let tips: Vec<[f32; 3]> = (0..3)
+        .flat_map(|axis| {
+            [(-1.0, -g), (-1.0, g), (1.0, -g), (1.0, g)].map(|(a, b)| {
+                let mut tip = [0.0; 3];
+                (tip[axis], tip[(axis + 1) % 3]) = (a, b);
+                unit(tip)
+            })
+        })
+        .collect();
+    let near = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f32>() > 0.4;
+    let mut faces = Vec::new();
+    for i in 0..12 {
+        for j in i + 1..12 {
+            for k in j + 1..12 {
+                let (a, b, c) = (tips[i], tips[j], tips[k]);
+                if near(a, b) && near(b, c) && near(a, c) {
+                    faces.push([a, b, c]);
+                }
+            }
+        }
+    }
+    faces
+});
+
 /// A block's top, to put facets on: `at`, their origin in it (x, z).
 struct Ground<'a> {
     mesh: &'a mut MeshData,
@@ -268,14 +294,42 @@ struct Ground<'a> {
 }
 
 impl Ground<'_> {
-    fn push(&mut self, corners: [[f32; 3]; 3], normal: [f32; 3], [r, g, b]: [f32; 3], alpha: f32) {
+    fn push(&mut self, corners: [[f32; 3]; 3], normal: [f32; 3], color: [f32; 3], alpha: f32) {
+        self.put(corners, [normal; 3], [color; 3], alpha);
+    }
+
+    /// A facet whose corners, in any order, have each a normal and a colour.
+    fn push_each(&mut self, [a, b, c]: [[f32; 3]; 3], n: [[f32; 3]; 3], k: [[f32; 3]; 3]) {
+        let (u, v): ([f32; 3], [f32; 3]) = (
+            std::array::from_fn(|i| b[i] - a[i]),
+            std::array::from_fn(|i| c[i] - a[i]),
+        );
+        let face = cross(u, v);
+        let out: f32 = (0..3)
+            .map(|i| face[i] * (n[0][i] + n[1][i] + n[2][i]))
+            .sum();
+        // Clockwise seen from outside (`MeshData::indices`).
+        if out >= 0.0 {
+            self.put([a, c, b], [n[0], n[2], n[1]], [k[0], k[2], k[1]], 1.0);
+        } else {
+            self.put([a, b, c], n, k, 1.0);
+        }
+    }
+
+    fn put(
+        &mut self,
+        corners: [[f32; 3]; 3],
+        normals: [[f32; 3]; 3],
+        colors: [[f32; 3]; 3],
+        alpha: f32,
+    ) {
         let start = self.mesh.positions.len() as i32;
         let base = [
             self.p.x as f32 + self.at[0],
             self.p.y as f32 + 1.0,
             self.p.z as f32 + self.at[1],
         ];
-        for c in corners {
+        for ((c, normal), [r, g, b]) in corners.into_iter().zip(normals).zip(colors) {
             self.mesh
                 .positions
                 .push(std::array::from_fn(|i| base[i] + c[i]));
@@ -300,21 +354,45 @@ impl Ground<'_> {
         self.push(if out { [a, c, b] } else { [a, b, c] }, normal, color, 1.0);
     }
 
-    /// A berry round `at`: eight facets.
-    fn berry(&mut self, at: [f32; 3], color: [f32; 3]) {
-        let tip = |axis: usize, way: f32| -> [f32; 3] {
-            std::array::from_fn(|i| at[i] + if i == axis { way * BERRY } else { 0.0 })
-        };
-        for y in [-1.0, 1.0] {
-            for (x, z) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
-                let light = if y > 0.0 { 1.12 } else { 0.84 };
-                self.facet(
-                    [tip(0, x), tip(1, y), tip(2, z)],
-                    at,
-                    color.map(|c| c * light),
-                );
+    /// A berry round `at`, on a bush whose leaves are behind it, away from `out`: what they hide is left out.
+    fn berry(&mut self, at: [f32; 3], out: [f32; 3], color: [f32; 3]) {
+        for corners in &*BALL {
+            let middle = unit(std::array::from_fn(|i| {
+                corners[0][i] + corners[1][i] + corners[2][i]
+            }));
+            if (0..3).map(|i| middle[i] * out[i]).sum::<f32>() < -0.35 {
+                continue;
             }
+            self.push_each(
+                corners.map(|c| std::array::from_fn(|i| at[i] + BERRY * c[i])),
+                *corners,
+                // A little sky on its top, its own shade under it.
+                corners.map(|c| color.map(|v| (v * (1.0 + 0.3 * c[1])).min(1.0))),
+            );
         }
+    }
+
+    /// A flower of five petals round `at`, open towards `out`.
+    fn blossom(&mut self, at: [f32; 3], out: [f32; 3], color: [f32; 3]) {
+        const LONG: f32 = 0.040;
+        let side = unit(cross(out, [0.13, 1.0, 0.07]));
+        let up = cross(side, out);
+        let to = |a: f32, long: f32, high: f32| -> [f32; 3] {
+            let (sin, cos) = a.sin_cos();
+            std::array::from_fn(|i| at[i] + (side[i] * cos + up[i] * sin) * long + out[i] * high)
+        };
+        let fifth = std::f32::consts::TAU / 5.0;
+        for k in 0..5 {
+            let a = k as f32 * fifth;
+            let (root, left, right) = (
+                to(a, 0.0, 0.004),
+                to(a - 0.42 * fifth, LONG, 0.012),
+                to(a + 0.42 * fifth, LONG, 0.012),
+            );
+            self.facet([root, left, right], behind(at, out), color);
+        }
+        let eye = [0.0, 1.0, 2.0].map(|k| to(k * std::f32::consts::TAU / 3.0, 0.012, 0.014));
+        self.facet(eye, behind(at, out), EYE);
     }
 
     /// A triangle seen from both sides, lit as the ground.
@@ -383,46 +461,6 @@ impl Ground<'_> {
         }
     }
 
-    /// A tuft of leaves in facets, `wide` (to its rim) and `high` over `at`, its rim ragged: a tip and a notch by turns.
-    fn tuft(&mut self, [x, y, z]: [f32; 3], [wide, high]: [f32; 2], color: [f32; 3], salt: u32) {
-        const LOBES: usize = 5;
-        let (px, pz) = (self.p.x, self.p.z);
-        let r = |k: usize| share(px, pz, salt * 31 + k as u32);
-        let turn = std::f32::consts::TAU * r(90);
-        let ring = |shift: f32, out: [f32; 2], up: [f32; 2], salt: usize| -> [[f32; 3]; LOBES] {
-            std::array::from_fn(|i| {
-                let a = turn + std::f32::consts::TAU * (i as f32 + shift) / LOBES as f32;
-                let w = wide * (out[0] + (out[1] - out[0]) * r(salt + i));
-                let h = high * (up[0] + (up[1] - up[0]) * r(salt + 8 + i));
-                [x + a.cos() * w, y + h, z + a.sin() * w]
-            })
-        };
-        let ridge = ring(0.0, [0.56, 0.72], [0.62, 0.80], 0);
-        let tips = ring(0.0, [1.0, 1.22], [0.0, 0.14], 20);
-        let notches = ring(0.5, [0.82, 0.94], [0.10, 0.26], 40);
-        let top = [
-            x + wide * 0.2 * (r(60) - 0.5),
-            y + high,
-            z + wide * 0.2 * (r(61) - 0.5),
-        ];
-        let inside = [x, y, z];
-        for i in 0..LOBES {
-            let j = (i + 1) % LOBES;
-            for (k, (corners, light)) in [
-                ([ridge[i], ridge[j], top], 1.10),
-                ([ridge[i], notches[i], ridge[j]], 0.86),
-                ([ridge[i], tips[i], notches[i]], 0.92),
-                ([ridge[j], notches[i], tips[j]], 0.92),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let light = light * (0.95 + 0.10 * r(70 + 4 * i + k));
-                self.facet(corners, inside, color.map(|c| (c * light).min(1.0)));
-            }
-        }
-    }
-
     /// Two slim petals across each other, flat, seen from above.
     fn flower(&mut self, [x, y, z]: [f32; 3], long: f32, color: [f32; 3]) {
         let wide = long * 0.42;
@@ -438,6 +476,11 @@ impl Ground<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ball_has_twenty_faces() {
+        assert_eq!(BALL.len(), 20);
+    }
 
     fn all() -> Vec<(Pos, Wild)> {
         (0..128)

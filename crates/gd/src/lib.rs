@@ -8,6 +8,7 @@ mod backrest;
 mod blocked;
 mod bridge;
 mod buried;
+mod bushes;
 mod cut_style;
 mod daylight;
 mod debris;

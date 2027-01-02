@@ -82,7 +82,7 @@ Later:
   with more sky, shadows on rock were navy blue, white flowers in shade blue and dirt walls in shade black), the dwarves' base, pieces and catalogue in `models/`
   (see ["Dwarf looks"](docs/dwarves.md#dwarf-looks)), and `fonts/DejaVuSansMono.ttf`, the 2D map's
   font (Bitstream Vera licence, in `fonts/LICENSE.txt`).
-- `tools/blender/`: the Blender scripts that build the dwarf, tree, rock and log models from Tripo's downloads, and the food crates.
+- `tools/blender/`: the Blender scripts that build the dwarf, tree, rock and log models from Tripo's downloads, and the food crates and the bushes.
 
 ## The details
 
