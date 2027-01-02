@@ -55,7 +55,7 @@ impl Sim {
     /// Orders a stone laid in each of `cells`, open, that can have one: none when all of them together would cut a dwarf off
     /// from ground he can reach.
     pub fn order_fill(&mut self, cells: &[Pos]) -> Vec<Result<(), DigError>> {
-        let reaches = self.reaches();
+        let reaches = self.kept_reaches();
         let results = self.check_fill(cells, &reaches);
         let laid: BTreeSet<Pos> = (cells.iter().zip(&results))
             .filter_map(|(&p, r)| r.is_ok().then_some(p))

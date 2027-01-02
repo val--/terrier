@@ -156,7 +156,7 @@ impl Sim {
     /// (`DigError::refuses`): `order` gives it, and it waits. The trap rule is checked for such an
     /// order on the world with every task done too (`check_order_with`).
     pub fn check_order(&self, target: Pos, kind: OrderKind) -> Result<(), DigError> {
-        self.check_order_with(target, kind, &self.reaches())
+        self.check_order_with(target, kind, &self.kept_reaches())
     }
 
     /// Same answer as `check_order`, given `self.reaches()` of this same state: many checks (hover
@@ -273,10 +273,24 @@ impl Sim {
     /// until digging opens a way to it, as a room drawn in the rock before its entrance is; unless
     /// it would trap a dwarf once the queued orders open that way (`WouldTrap`), as in an area.
     pub fn order(&mut self, target: Pos, kind: OrderKind) -> Result<OrderId, DigError> {
-        match self.check_order(target, kind) {
+        match self.check_click(target, kind) {
             Err(e) if e.refuses() => Err(e),
             _ => Ok(self.push_whole(target, kind)),
         }
+    }
+
+    /// `check_order`, with the regions and the copy of the world the sim keeps, left for the next: a click floods and copies the world
+    /// only when they are missing.
+    fn check_click(&mut self, target: Pos, kind: OrderKind) -> Result<(), DigError> {
+        check_blocks(&self.world, target, kind)?;
+        let reaches = self.take_reaches();
+        let (of, world) = self.take_scratch_world();
+        let mut scratch = Some(world);
+        let designated: BTreeSet<Pos> = self.designated_blocks().collect();
+        let checked = self.check_order_among(&mut scratch, &designated, target, kind, &reaches);
+        self.keep_scratch_world((of, scratch.expect("given back")));
+        self.keep_reaches(reaches);
+        checked
     }
 
     /// What goes with `target` when it is dug, itself included: all the treads of a spiral staircase, from its top.
@@ -558,8 +572,9 @@ impl Sim {
         steps: &[(Pos, OrderKind)],
     ) -> Vec<(Pos, Result<OrderId, DigError>)> {
         let steps = self.join_ordered_ladder(steps);
-        let reaches = self.reaches();
+        let reaches = self.take_reaches();
         let tried = self.check_ladder(&steps, &reaches);
+        self.keep_reaches(reaches);
         (tried.into_iter().zip(&steps))
             .map(|((p, result), &(_, kind))| (p, result.map(|()| self.push_task(p, kind))))
             .collect()
@@ -676,7 +691,7 @@ impl Sim {
             .filter(|t| self.reserved_by(t.id).is_none())
             .copied()
             .collect();
-        let roofs = Roofs::new(self, &free, &self.reaches());
+        let roofs = Roofs::new(self, &free, &self.kept_reaches());
         (free
             .iter()
             .filter(|t| roofs.waits(roofs.roofed(t), t.priority)))
@@ -970,5 +985,52 @@ mod tests {
         let seen = [warm, taken[0], taken[1], taken[2], waiting, refused];
         assert!(seen.iter().all(|&n| n > 20), "{seen:?}");
         assert!(apart > 10 && smoothed > 3, "{apart} {smoothed}");
+    }
+
+    /// Clicks of every kind in a game under way are answered as by the same game with nothing kept, where the world is flooded and copied
+    /// for each; what is kept after them is what it would be anew, and the game goes on the same.
+    #[test]
+    fn a_click_is_answered_from_what_is_kept_as_anew() {
+        let mut sim = Sim::with_size(42, Pos::new(48, 24, 48), 8, true);
+        let d = sim.dwarves[0].pos;
+        let mut seed: u64 = 11;
+        let mut next = |n: i32| {
+            seed = (seed.wrapping_mul(6_364_136_223_846_793_005))
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) % n as u64) as i32
+        };
+        let mut told = [0; 4];
+        for round in 0..1500 {
+            let kind = [
+                OrderKind::Dig,
+                OrderKind::Dig,
+                OrderKind::DigDown,
+                OrderKind::RampDown(Dir::ALL[next(4) as usize]),
+                OrderKind::Fell,
+                OrderKind::Smooth,
+            ][next(6) as usize];
+            let p = d.offset(next(24) - 12, next(7) - 5, next(24) - 12);
+            let mut anew = sim.clone();
+            (anew.reach_cache, anew.scratch) = Default::default();
+            let reaches = anew.reaches();
+            let plain = anew.check_order_with(p, kind, &reaches);
+            assert_eq!(
+                sim.check_order(p, kind),
+                plain,
+                "round {round}: {kind:?} {p:?}"
+            );
+            told[0] += usize::from(sim.reach_cache.0.is_some());
+            told[1] += usize::from(plain.is_ok());
+            told[2] += usize::from(plain == Err(DigError::Unreachable));
+            told[3] += usize::from(plain.is_err_and(|e| e.refuses()));
+            assert_eq!(sim.order(p, kind), anew.order(p, kind), "round {round}");
+            assert!(sim == anew, "round {round}");
+            sim.assert_scratch_is_the_world();
+            for _ in 0..next(12) {
+                assert_eq!(sim.tick(), anew.tick(), "round {round}");
+            }
+            assert!(sim == anew, "round {round}");
+        }
+        assert!(told.iter().all(|&n| n > 50), "{told:?}");
     }
 }

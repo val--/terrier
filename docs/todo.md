@@ -9,13 +9,10 @@ Work through these in order. Keep the same seed, orders and recorded states for 
 For each speed change, alternate the old and new versions at least twice each on the same machine ([performance.md](performance.md)).
 If a suspected cost is small, record the result and move on. The margin aimed at and the machines are in [Speed](#speed).
 
-1. **Answer the mouse faster**, the largest waits first (`many_orders_timing`, [performance.md](performance.md)):
-   - the click that orders one dig: some 4 ms at 192, 7 at 256, nearly all of it the flood of the whole world (`Sim::reaches`). See whether it can use the
-     regions kept (`kept_reaches`), as a drag does; they may come in another order, so check that the answers are the same.
-2. **Reduce the cost of drawing dwarves**, the largest part of a busy frame. Profile scripts, bones and draw calls with 30 and 50 at work
+1. **Reduce the cost of drawing dwarves**, the largest part of a busy frame. Profile scripts, bones and draw calls with 30 and 50 at work
    before choosing what to change. Check the same scenes and golden pictures before and after. Leave motion and stutter for judgement in play.
-3. **A few plain sounds**: the pickaxe, a tree falling, footsteps; then wind and birds by day, crickets at night. The game has none. Made here, or downloaded once the owner agrees.
-4. **Simplify interruptions and needs**, just before the first new activity (berries, sleep at night), which will show what it has to allow.
+2. **A few plain sounds**: the pickaxe, a tree falling, footsteps; then wind and birds by day, crickets at night. The game has none. Made here, or downloaded once the owner agrees.
+3. **Simplify interruptions and needs**, just before the first new activity (berries, sleep at night), which will show what it has to allow.
    Give each activity one place to say when it can stop, what progress it keeps and what it releases.
    Check eating, sleeping and resuming work, including a save and reload.
 
@@ -55,7 +52,7 @@ A second machine may serve as the slow one: Linux, Core i7-2600K, RTX 2060 SUPER
 
 - **The dwarves**: with 30 at work, some 10 of the 13.5 ms a frame are theirs, spread over their pieces, bones and scripts. In the scripts: `_rest` and `_place_marker` (`dwarf_view.gd`), `_look_about` and `_tell` (`gestures.gd`), 0.2 to 0.3 ms each for the 30. Each piece worn is a draw in every pass.
 - **A block that goes** in a wide world: the map's repaint and the cut's caps grow with the whole level.
-- A plain click works out again where the dwarves can walk in the whole world; so does the preview of a room. Finding a bed takes 2 to 3.5 ms.
+- A click on rock nobody reaches works out where the dwarves could walk with every order done: 5 ms at 192, 9 at 256. Finding a bed takes 2 to 3.5 ms.
 - The lamps: each pixel goes through all of them (up to 40). A list by tile of the screen would spare it, but a lamp forgotten would draw a hard line. Measure first.
 
 Never measured:

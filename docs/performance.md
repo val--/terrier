@@ -422,7 +422,9 @@ Free time (50 dwarves, 0.01 to 0.02 ms a tick at any size) does not grow with th
 hover check (given the bridge's kept walk regions, 0.002 ms on average at 48, 0.06 at 256) hardly:
 they look near the dwarves. Everything else that
 grows does so with the world's volume, from the flood fills of where the dwarves can walk
-(`Sim::reaches`, 2.0 ms at 128, 16 unoptimised), redone for each click: a dig order costs about one. A tick seldom needs
+(`Sim::reaches`, 2.0 ms at 128, 16 unoptimised). A dig order cost about one until 2 Jan 2027; it now uses the regions and the copy of the world the
+sim keeps (`check_click`): 4.5 ms before and under 0.3 after at 192, 8 and under 0.3 at 256 (release, the median of some 60 clicks in reach, a game going on between them). Only the
+first after a change that drops them floods. On rock nobody reaches, 9 ms before and 5 after at 192, 17 and 9 at 256: the world is flooded with every order done (`later`). A tick seldom needs
 one: the regions follow each block changed, and the trap rule seldom goes far (how it tells, and which plans still flood the
 world: the hover check under the CPU timings above). The map repaint (the whole level, on each block
 change) and the 3D level cut's caps (the whole world) grow the same way. Rendering frames grow

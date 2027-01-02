@@ -32,8 +32,7 @@ What is missing most: food runs out and nothing makes more, stone has little use
 
 ## Ideas / to come
 
-The [next work](docs/todo.md#next) comes before new rules: make the previews, orders and
-dwarves cheaper, give the game its first sounds, then simplify how dwarves interrupt work for their needs.
+The [next work](docs/todo.md#next) comes before new rules: make the dwarves cheaper to draw, give the game its first sounds, then simplify how dwarves interrupt work for their needs.
 
 The game ideas below are provisional. The longer notes are in [`PISTES.md`](PISTES.md) (in French).
 

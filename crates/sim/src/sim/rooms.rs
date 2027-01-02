@@ -233,7 +233,7 @@ impl Sim {
     /// level of ground over it and under it, but where a spiral goes through. Blocks open already are left as they are, so a room
     /// can be made larger or taller, and so are stairs and what they stand on. It reads the world as the colony knows it.
     pub fn check_room(&self, low: Pos, high: Pos, wish: RoomWish) -> Result<RoomPlan, RoomError> {
-        self.check_room_with(low, high, wish, &self.reaches())
+        self.check_room_with(low, high, wish, &self.kept_reaches())
     }
 
     /// Same answer as `check_room`, given `self.reaches()` of this same state: for a preview.
