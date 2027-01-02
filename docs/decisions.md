@@ -20,6 +20,10 @@ What was settled, tried or refused, and why, so that it is not proposed again or
 | A starving dwarf ends his stroke before he goes to eat | And looks for food at its end: else one at the end of his strength took four times as long to see some. |
 | Saves of formats 7 and 8 get 15 rations for each dwarf when read | As a new colony has. |
 | A pillar: what is unknown looks like rock | Also in sections and side views: no guessed layer. |
+| An order to dig shows as whole blocks, top and sides | A slab on the top read as digging the ceiling alone. Found right in play with Dig in hand (2 January 2027). |
+| Looking only (0), the work's yellow stripes also cover the blocks' sides in the open | The whole block goes. The sides within the rock stay plain, to keep that view calm. |
+| The room tool opens where the player looks | It went to the middle of all that is dug: he was carried to the other side of the mountain. |
+| The broken rock of a block struck is darker than the wall, darker the deeper | Paler, each stroke seemed to stick stones on the block; it has to break and lose pieces. |
 | The boots are high and laced, on the miner's clothes | The other three outfits keep the old ones until the owner says. |
 
 ## Rendering and speed
