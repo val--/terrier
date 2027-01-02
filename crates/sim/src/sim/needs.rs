@@ -370,12 +370,13 @@ impl Sim {
 
     /// True when dwarf `i`, hungry, looks for food now: when his last look found some, every
     /// tick while he waits his turn (`waits_for_food`: the food may be his on any tick, and the
-    /// less hungry leave it to him), else every `FOOD_LOOK_TICKS`. A slow swing (`SLOW_SWING_TICKS`)
-    /// puts off to its end a look due meanwhile: one tick in nine, his looks would seldom fall on it.
+    /// less hungry leave it to him), else every `FOOD_LOOK_TICKS`. A swing puts off to its end a look
+    /// due meanwhile (`need_now` leaves him alone till then): one tick in six, or in nine when he is
+    /// slow, his looks would seldom fall on it, or never on one block.
     fn looks_for_food(&self, i: usize) -> bool {
-        let swings_slowly = self.dwarves[i].needs.spent()
-            && self.dwarves[i].ticks_to_next_hit() == Some(SLOW_SWING_TICKS);
-        let since = if swings_slowly { SLOW_SWING_TICKS } else { 1 };
+        let swing = self.swing_ticks(i);
+        let between_swings = self.dwarves[i].ticks_to_next_hit() == Some(swing);
+        let since = if between_swings { swing } else { 1 };
         self.dwarves[i].needs.no_food.is_none()
             || self.waits_for_food(i)
             || self.food_look_due(i, since)

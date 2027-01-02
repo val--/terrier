@@ -17,7 +17,7 @@ What was settled, tried or refused, and why, so that it is not proposed again or
 | No hidden caverns unless `--caverns` | Solid ground is drawn as ground; nothing unknown is shown. |
 | The morning mist is light | The first was too thick. |
 | Hunger and tiredness only slow a dwarf | No death yet; see the pillars in `DESIGN.md`. |
-| A starving dwarf ends his stroke before he goes to eat | And looks for food at its end: else one at the end of his strength took four times as long to see some. |
+| A hungry dwarf ends his stroke before he goes to eat | And looks for food at its end: else one at the end of his strength took four times as long to see some, and one very hungry up to 10 seconds. |
 | Saves of formats 7 and 8 get 15 rations for each dwarf when read | As a new colony has. |
 | A pillar: what is unknown looks like rock | Also in sections and side views: no guessed layer. |
 | An order to dig shows as whole blocks, top and sides | A slab on the top read as digging the ceiling alone. Found right in play with Dig in hand (2 January 2027). |

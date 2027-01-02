@@ -417,6 +417,36 @@ fn a_starving_digger_soon_sees_food_come_within_reach() {
     assert!(waits.iter().all(|&w| w <= 60), "{waits:?}");
 }
 
+/// The same for one very hungry, not yet starving, who swings at the usual pace: his looks and the ends of his swings may
+/// never fall on the same tick of a block, and he still sees the food at the end of a swing.
+#[test]
+fn a_very_hungry_digger_soon_sees_food_come_within_reach() {
+    let mut sim = Sim::with_world(1, flat_world(), &[cell(4, 4)]);
+    sim.set_free_time(false);
+    for x in 5..22 {
+        let _ = sim.order_dig(Pos::new(x, 2, 4));
+    }
+    let mut sim = edited(&sim, |s| set_gauges(s, 0, HUNGER_URGENT - 1, SLEEP_FULL));
+    while sim.dwarves()[0].ticks_to_next_hit().is_none() {
+        assert!(sim.tick_count() < 100, "he digs");
+        sim.tick();
+    }
+    let mut waits = Vec::new();
+    for _ in 0..120 {
+        sim.tick();
+        let mut fed = edited(&sim, |s| put_rations(s, cell(12, 16), 1));
+        let from = fed.tick_count();
+        while fed.dwarves()[0].why() != (Why::Eat { eating: false }) {
+            assert!(fed.tick_count() < from + 1000, "he never sees it");
+            fed.tick();
+        }
+        waits.push(fed.tick_count() - from);
+    }
+    // A look every 20 ticks, put off to the end of the swing under way; one due during a move, between two blocks, is missed.
+    let most = 2 * 20 + u64::from(DIG_HIT_TICKS);
+    assert!(waits.iter().all(|&w| w <= most), "{waits:?}");
+}
+
 /// A digger holding his last hit while a dwarf eats on the block (ordered under his meal: nobody
 /// starts one on a task's block) is not mid-swing: very tired, he leaves at once, the hits kept
 /// with the task, and does not wait for the meal to end.

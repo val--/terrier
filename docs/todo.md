@@ -9,17 +9,15 @@ Work through these in order. Keep the same seed, orders and recorded states for 
 For each speed change, alternate the old and new versions at least twice each on the same machine ([performance.md](performance.md)).
 If a suspected cost is small, record the result and move on. The margin aimed at and the machines are in [Speed](#speed).
 
-1. **Mend the hungry miner.** After a look that found no food he looks every 20 ticks and swings every 6: on one block the two may never
-   meet. The starving are mended already (`looks_for_food`, `needs.rs`). A test that fails first, then the fix alone.
-2. **Answer the mouse faster**, the largest waits first (`many_orders_timing`, [performance.md](performance.md)):
+1. **Answer the mouse faster**, the largest waits first (`many_orders_timing`, [performance.md](performance.md)):
    - the preview of a room with stairs under some 3,400 orders at the surface: 60 ms on average and 358 at worst at 192, against 5 and 11 with no order. Find out why before choosing a mend;
    - the cancel tool over 4,096 orders: 25 ms for its preview, as much for the cancel. `cancelled_with` and `drop_tasks` look each order up in a list;
    - the click that orders one dig: some 4 ms at 192, 7 at 256, nearly all of it the flood of the whole world (`Sim::reaches`). See whether it can use the
      regions kept (`kept_reaches`), as a drag does; they may come in another order, so check that the answers are the same.
-3. **Reduce the cost of drawing dwarves**, the largest part of a busy frame. Profile scripts, bones and draw calls with 30 and 50 at work
+2. **Reduce the cost of drawing dwarves**, the largest part of a busy frame. Profile scripts, bones and draw calls with 30 and 50 at work
    before choosing what to change. Check the same scenes and golden pictures before and after. Leave motion and stutter for judgement in play.
-4. **A few plain sounds**: the pickaxe, a tree falling, footsteps; then wind and birds by day, crickets at night. The game has none. Made here, or downloaded once the owner agrees.
-5. **Simplify interruptions and needs**, just before the first new activity (berries, sleep at night), which will show what it has to allow.
+3. **A few plain sounds**: the pickaxe, a tree falling, footsteps; then wind and birds by day, crickets at night. The game has none. Made here, or downloaded once the owner agrees.
+4. **Simplify interruptions and needs**, just before the first new activity (berries, sleep at night), which will show what it has to allow.
    Give each activity one place to say when it can stop, what progress it keeps and what it releases.
    Check eating, sleeping and resuming work, including a save and reload.
 
@@ -48,10 +46,6 @@ None keeps the game from being played.
 - After a refused `--world` or `--dwarves`, two script errors are printed on leaving.
 - `finish_neck.py` would paint the throat over its first painting if `male_v3` were built again.
 - The legacy dwarf of the character creator takes its mask from `godot/probes/` (`dwarf_regions.png`): do not delete that folder whole.
-
-Seen in the code, not measured in play:
-
-- A very hungry dwarf, not yet at the end of his strength, may take too long to see food while he digs.
 
 ## Speed
 
