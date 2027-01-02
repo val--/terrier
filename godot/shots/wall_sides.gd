@@ -1,8 +1,8 @@
 extends RefCounted
-## Shots 132a to 132e (`--wall-sides-only --world=128`, in no other run): on the seed-42 world, 128 across, a cliff at least two levels high looked at cut one level over its
+## Shots 132a to 132f (`--wall-sides-only --world=128`, in no other run): on the seed-42 world, 128 across, a cliff at least two levels high looked at cut one level over its
 ## foot, the game paused. Fails unless the side of each of its blocks gives, with the dig tool, that block on its own level; a click there orders it
 ## and the view goes to its level; from over it again the cancel tool takes the order off by the same side; a drag along the foot orders the row; and the
-## floor before it is still a floor.
+## floor before it is still a floor, and the block a dwarf is on his way to is marked before he strikes it.
 
 const ShotKit := preload("res://shots/kit.gd")
 ## How many blocks side by side the cliff's foot has.
@@ -101,6 +101,17 @@ func run() -> bool:
 	main.rig.turn_view(1)  # from aside: the sides of what is to be dug, through the rock
 	await kit.frames(20)
 	await kit.shot("132e_tunnel_from_aside")
+	kit.key(KEY_SPACE)
+	if not await kit.until(func(): return not main.sim.dwarf_target(0).is_empty() and main.sim.dwarf_activity(0) == "walking", 20.0):
+		return kit.fail("wall sides: nobody goes to dig")
+	kit.key(KEY_SPACE)
+	for i in 30:  # at its brightest
+		await kit.frames(1)
+		if main._work_marks._box.material.get_shader_parameter("beat") > 0.85:
+			break
+	if not main._work_marks._marks[0].visible or main._work_marks._marks[0].get_instance_shader_parameter("taken") != 1.0:
+		return kit.fail("wall sides: the block he goes to is not marked")
+	await kit.shot("132f_taken")
 	return true
 
 

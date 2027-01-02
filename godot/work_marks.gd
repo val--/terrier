@@ -1,8 +1,8 @@
 class_name WorkMarks
 extends Node3D
-## In 3D, the block each dwarf is digging: a box over all that hides it (work_box.gdshader), beating, in one light tone, the orders' orange
-## lit up. One over the shown level, a room's upper block, cut away there, is a frame on the floor under it: its box hung in the air.
-## One he has only taken has none, it is ordered like the others. (In each dwarf's colour, nobody knew what they were.)
+## In 3D, the block each dwarf is digging, and the one he has taken and is on his way to: a box over all that hides it (work_box.gdshader), beating, in one light tone, the orders' orange
+## lit up; the one only taken comes and goes altogether: the work is under way before the first stroke. One over the shown level, a room's upper block, cut away there, is a frame on the floor under it: its box hung in the air.
+## (In each dwarf's colour, nobody knew what they were.)
 
 const GameSpeed := preload("res://game_speed.gd")
 const OrderBoxes := preload("res://order_boxes.gd")
@@ -38,12 +38,13 @@ func follow(sim: TerrierSim, world: TerrierView, level: int) -> void:
 	for i in _marks.size():
 		var target: Array = sim.dwarf_target(i) if i < sim.dwarf_count() else []
 		# A block under the floor shown is not to be seen; one of the floor itself, dug from above, is.
-		_marks[i].visible = not target.is_empty() and sim.dwarf_activity(i) == "digging" and (level < 0 or target[0].y >= level - 1)
+		_marks[i].visible = not target.is_empty() and (level < 0 or target[0].y >= level - 1)
 		# Nor one deep under the land seen from outdoors: a box on the grass, over nothing one sees. The way down to it is marked (room_view.gd _mark_sites).
 		if _marks[i].visible and level < 0 and not world.is_model():
 			_marks[i].visible = target[0].y + 1 >= sim.column_tops(target[0].x, target[0].z).x
 		if not _marks[i].visible:
 			continue
+		_marks[i].set_instance_shader_parameter("taken", 0.0 if sim.dwarf_activity(i) == "digging" else 1.0)
 		var block := Vector3(target[0])
 		if level >= 0 and target[0].y > level:
 			var foot := Vector3(block.x, world.drawn_height(level), block.z)

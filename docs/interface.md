@@ -135,7 +135,7 @@ unknown's black and the lower ground's near-black alike. It has no legend row.
   game time). Measured with `--world=128 --dwarves=50` and 410 queued orders, 23 to 30 of them
   taken (16 Dec 2026, xvfb, llvmpipe, debug build): the map's draw time stays within the
   run-to-run spread (plain about 0.46 to 0.65 ms, lively 0.67 to 0.76 ms, median, before and
-  after alike). The 3D view's order markers do not pulse. Shots: `--blink-only` (`shots/blink.gd`).
+  after alike). The 3D view's order markers do not pulse; the block a dwarf has taken does (`work_marks.gd`). Shots: `--blink-only` (`shots/blink.gd`).
 
 ## Layout
 

@@ -670,8 +670,8 @@ while the cursor stays on the block, even as dwarves walk (`TerrierSim::tool_ord
 to the next accepted direction, clockwise, and says the way they go up
 now ("No other way" when there is none). The click places exactly what is shown.
 
-The block each dwarf is digging has a light box over all that hides it, beating (`work_marks.gd`). When it is over the shown level, a frame on the floor
-under it stands for it; one deep under the land, seen from outdoors, has none, only the way down to it is marked. One he has only taken is marked as ordered, like the others.
+The block each dwarf is digging has a light box over all that hides it, beating (`work_marks.gd`); from when he takes it until he strikes it, the same one blinks, gone between two beats. When it is over the shown level, a frame on the floor
+under it stands for it; one deep under the land, seen from outdoors, has none, only the way down to it is marked.
 
 In the 3D view the stairs tool's hover shows the future ramp as it will be: the terrain around the block is meshed from a
 copy of the world with the order done (`TerrierView.set_ramp_preview`: the block turned into the
