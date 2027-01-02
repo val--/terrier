@@ -145,6 +145,65 @@ dresserait dans le vide.
 - Le transport vient après tous les ordres qu'un nain peut prendre : tant qu'il en reste pour tous,
   personne ne range. Faut-il pouvoir le faire passer avant, lui aussi ?
 
+## Des nains qui ont leurs goûts, leurs amis et leurs affaires (noté le 2 janvier 2027)
+
+- **Des émotions et des goûts** qui pèsent sur ce qu'un nain fait : l'un n'aime pas travailler dehors, un
+  tire-au-flanc préfère bavarder avec ses amis.
+- **Des relations** entre eux : ami, neutre, ennemi, amoureux.
+- **Un équipement** : une tenue choisie selon ses goûts ou la nature de son travail. Elle s'use, et son état
+  joue sur l'humeur : un vieux pantalon, des bottes abîmées à force de marcher sur la roche.
+
+### Étude : ce que l'équipement demande au jeu
+
+Aujourd'hui, l'habit n'est qu'une apparence. La simulation n'en sait rien : il est tiré de la graine et du
+rang du nain, et les choix du joueur sont gardés à côté de la sauvegarde. Il y a une tenue d'une seule
+pièce, du cou aux pieds, et un chapeau.
+
+1. **L'objet appartient à la simulation, l'image reste à la vue.** La simulation dit ce qu'il porte et dans
+   quel état ; la vue choisit le modèle et les couleurs. Le choix fait dans la penderie devient alors une
+   préférence, pas l'objet lui-même.
+2. **Peu d'emplacements** : tête, corps, pieds, peut-être les mains. Chacun porte une chose, avec une sorte,
+   une usure, et plus tard une qualité ou son fabricant.
+3. **L'usure se compte aux moments qui existent déjà** : un pas terminé use les bottes, plus vite sur la
+   roche que sur l'herbe ; un coup de pioche use la tenue. Rien à calculer à chaque instant, et la
+   simulation reste rapide et rejouable.
+4. **Peu de paliers visibles** : neuf, usé, abîmé. Cela se voit sur le nain (teinte, accrocs) et se lit d'un
+   coup d'œil. L'humeur ne bouge qu'au passage d'un palier : c'est juste, et facile à expliquer au joueur.
+5. **Se changer est une activité** comme manger ou dormir : aller chercher, réserver, enfiler. Il faut un
+   endroit où les habits attendent, et quelqu'un qui les fabrique ou les répare.
+
+À faire avant, le moment venu :
+
+- L'apparence et le visage gardés par l'identité du nain, et non par son rang dans la liste (défaut connu,
+  dans `docs/todo.md`).
+- Des bottes et un pantalon séparés de la tenue, si chacun doit s'user de son côté. Le modèle de la tenue de
+  mineur est d'un seul tenant : c'est du travail de modélisation.
+- Chaque pièce portée en plus coûte à l'affichage, pour chaque nain. Une nouvelle pièce doit garder les mêmes
+  os, dans le même ordre, que le corps : elle partage alors son calcul. Les sourcils, qui en ont trois de
+  moins, ne le peuvent pas.
+
+### Étude : où les goûts et les relations pèsent
+
+- **Un seul endroit où un nain classe ce qu'il peut faire.** Aujourd'hui la simulation classe ensemble tous
+  les nains et tous les ordres, par priorité puis par distance. Un goût y devient un détour en plus, propre
+  au nain : « dehors me coûte dix pas ». Il départage, il ne bloque jamais un ordre du joueur.
+- **Trois questions à garder séparées** : ce qui est possible (le chemin), ce qui est déjà pris (les
+  réservations), ce qu'il préfère. Seule la troisième change d'un nain à l'autre, et les calculs partagés
+  des deux premières restent valables.
+- **L'humeur est une somme de raisons**, chacune avec son texte et sa durée (« bottes abîmées », « a bavardé
+  avec un ami »). Le joueur lit pourquoi un nain va mal.
+- **Les relations se gardent par paire, et seulement quand elles ne sont pas neutres.** Elles changent lors
+  d'un événement : une conversation, un repas côte à côte, un service.
+
+À creuser :
+
+- Jusqu'où un nain mécontent peut-il refuser ? Le pilier « exigeant mais juste » demande qu'il prévienne avant.
+- Combien de goûts par nain ? Deux ou trois, bien visibles, valent mieux que dix.
+- Le joueur habille-t-il chaque nain, ou donne-t-il une règle (« les mineurs en tenue de mineur »), chacun
+  faisant à son goût le reste du temps ?
+- Par quoi commencer ? Proposition : l'humeur et ses raisons, avec ce qui existe déjà (faim, sommeil,
+  bavardages), puis les goûts, puis les relations, puis l'équipement, qui demande aussi un artisanat.
+
 ## Autres envies (notées en décembre 2026)
 
 - **Les rêves d'un nain**, dans sa propre vue, pendant qu'il dort.
