@@ -491,17 +491,18 @@ func _ready() -> void:
 	add_child(_work_marks)
 	_work_signs.hide()
 	add_child(_work_signs)
-	markers._marker_mesh = BoxMesh.new()
-	markers._marker_mesh.size = Vector3.ONE * 1.03
+	var order_box := BoxMesh.new()
+	order_box.size = Vector3.ONE * 1.03
 	var m := StandardMaterial3D.new()
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.albedo_color = ORDER_COLOR
 	m.next_pass = XRay.order_pass  # seen through terrain (xray.gd); a ramp order's wedge is not
-	var box_material := _edged(preload("res://order_box.gdshader"), ORDER_FILL, ORDER_EDGE, markers._marker_mesh.size)
+	var box_material := _edged(preload("res://order_box.gdshader"), ORDER_FILL, ORDER_EDGE, order_box.size)
 	box_material.set_shader_parameter("width", ORDER_EDGE_WIDTH)
 	box_material.next_pass = m.next_pass
-	markers._marker_mesh.material = box_material
+	order_box.material = box_material
+	markers._draw_boxes(order_box)
 	var glass: StandardMaterial3D = m.duplicate()
 	glass.albedo_color.a = ORDER_SLOPE  # one tone, no edges: a little more than the boxes' fill
 	markers._marker_wedge = DigFeel.wedge(markers._marker_mesh.size, glass)

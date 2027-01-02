@@ -2,6 +2,7 @@ extends RefCounted
 ## The orders' markers: a box on each block to dig, a wedge on a ramp to carve, a mark round a tree to fell, fitted to the level cut (`main.markers`).
 
 const Main := preload("res://main.gd")
+const OrderBoxes := preload("res://order_boxes.gd")
 
 ## Markers and the hover box stop this far above the level cut (they would hide it).
 const CUT_MARGIN := 0.03
@@ -18,8 +19,8 @@ const FELL_EDGE := 0.07
 
 var main: Main
 var _marker_mesh: BoxMesh
-## Its material, by which of the blocks round it are ordered too (_join_marker).
-var _marker_looks := {}
+## What draws the plain boxes (_draw_boxes).
+var _boxes: OrderBoxes
 var _marker_wedge: Mesh
 var _fell_marker: ArrayMesh
 ## A queued ramp order's wedge: the markers' orange, seen through the block it is carved from
@@ -41,6 +42,13 @@ var _marker_stone: BoxMesh
 
 func _init(of: Main) -> void:
 	main = of
+
+
+## Has the boxes of `mesh` drawn all at once, under $Markers but not among its children: those are the markers.
+func _draw_boxes(mesh: BoxMesh) -> void:
+	_marker_mesh = mesh
+	_boxes = OrderBoxes.new(mesh, main.sim.world_size())
+	main.get_node(^"Markers").add_child(_boxes, false, Node.INTERNAL_MODE_BACK)
 
 
 ## Fits the orders' markers to the level cut.
@@ -72,6 +80,8 @@ func _fit_marker(marker: MeshInstance3D) -> void:
 		_fit_wedge_box(marker)
 	else:
 		_fit_box(marker)
+		if marker.mesh == _marker_mesh:
+			_boxes.put(marker)
 	if marker.has_node("Ghost"):
 		_fit_ghost(marker.get_node("Ghost"), marker.get_meta("block"))
 
@@ -195,9 +205,12 @@ func _wedge_for(block: Vector3i, rise: Vector3i, material: Material) -> ArrayMes
 ## Only those whose mark changed are replaced (TerrierSim.changed_marks): a thousand looked at for each block dug held the frame up.
 func _refresh_markers() -> void:
 	var marks: Dictionary = main.sim.changed_marks(_markers.is_empty())
+	if _markers.is_empty():
+		_boxes.clear()
 	var touched := {}
 	for block: Vector3i in marks.gone:
 		if _markers.has(block):
+			_boxes.drop(_markers[block])
 			_markers[block].queue_free()
 			_markers.erase(block)
 		touched[block] = true
@@ -222,21 +235,17 @@ func _is_plain(block: Vector3i) -> bool:
 
 ## The marker of `block` as one with the plain ones round it (order_box.gdshader).
 func _join_marker(marker: MeshInstance3D, block: Vector3i) -> void:
-	var up := Vector3.ZERO
-	var down := Vector3.ZERO
+	var up := 0
+	var down := 0
 	for axis in 3:
 		var step := Vector3i.ZERO
 		step[axis] = 1
-		up[axis] = float(_is_plain(block + step))
-		down[axis] = float(_is_plain(block - step))
-	var key := [up, down]
-	if not _marker_looks.has(key):
-		var look: ShaderMaterial = _marker_mesh.material.duplicate()
-		look.set_shader_parameter("joined_up", up)
-		look.set_shader_parameter("joined_down", down)
-		_marker_looks[key] = look
-	if marker.material_override != _marker_looks[key]:
-		marker.material_override = _marker_looks[key]
+		up |= int(_is_plain(block + step)) << axis
+		down |= int(_is_plain(block - step)) << axis
+	var joined := Color(up, down, 0, 0)
+	if not marker.has_meta("joined") or marker.get_meta("joined") != joined:
+		marker.set_meta("joined", joined)
+		_boxes.put(marker)
 
 
 func _new_marker(mark: Dictionary, cleared: int) -> MeshInstance3D:

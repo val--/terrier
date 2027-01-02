@@ -2,6 +2,7 @@ extends RefCounted
 ## How the rooms and stairs are drawn in the 3D view: the one laid out, with its ways out, and the outlines and marks of those ordered (`main.room_view`).
 
 const Main := preload("res://main.gd")
+const OrderBoxes := preload("res://order_boxes.gd")
 const SectionView := preload("res://section_view.gd")
 
 ## Half the width of the thread up planned stairs, and how thick their landings are drawn, in cells.
@@ -272,6 +273,8 @@ func _room_box(low: Vector3, high: Vector3, material: Material, parent := _room_
 	box.material_override = material
 	box.position = (low + high) / 2.0
 	box.scale = (high - low) / main._drag_box.size
+	if parent == _room_outlines:
+		box.sorting_offset = OrderBoxes.UNDER
 	parent.add_child(box)
 
 

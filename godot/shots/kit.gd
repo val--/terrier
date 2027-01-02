@@ -207,7 +207,7 @@ func marks_agree(where: String) -> bool:
 			var marker: MeshInstance3D = main.markers._markers[block]
 			# A wedge's mesh is made for it: only whether there is one is told.
 			var shared: bool = not marker.has_meta("carve") and not marker.has_meta("wind")
-			all[block] = [marker.mesh if shared else marker.mesh != null, marker.visible, marker.transform if marker.visible else null, marker.material_override, marker.has_node("Ghost")]
+			all[block] = [marker.mesh if shared else marker.mesh != null, marker.visible, marker.transform if marker.visible else null, main.markers._boxes.drawn(marker), marker.has_node("Ghost")]
 		return all
 	var kept: Dictionary = told.call()
 	for marker: Node in main.markers._markers.values():

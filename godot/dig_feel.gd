@@ -220,6 +220,7 @@ func _ready() -> void:
 	_cover_box.material = _overlay_material
 	_cover_wedge = wedge(Vector3.ONE * 1.04, _overlay_material)  # over the dig order marker (1.03), under the hover highlight (1.06)
 	_overlay = MeshInstance3D.new()
+	_overlay.sorting_offset = preload("res://order_boxes.gd").STRUCK
 	_overlay.name = "StruckBlock"
 	_overlay.layers = DwarfEye.BOTH
 	_overlay.mesh = _cover_box

@@ -351,6 +351,10 @@ world, 10 in the level cut (16 at most), 8 in the planning view; 27, 45 and 47 b
 does, for the next frame: the light under ground, the rooms dug, the hover, the shadows' fit and the crowns that give way, or a few a frame, the marks' fitting to the cut (`order_markers.gd` `_fit_some`).
 A line on the console took 1 to 19 ms: the game says nothing of its times (`main.gd` `_tells`). `kit.marks_agree` checks that the marks kept are those made all anew.
 
+The orders' boxes are drawn all at once since 2 Jan 2027 (`order_boxes.gd`, a multimesh), where each was an object drawn twice. At 192 by 192 with 10
+dwarves (`--bench-busy` for 7 s, RTX 4070, 1846 x 1040, two runs each in turn): with 1,846 orders 9.5 ms a frame against 10.6, 12.8 against 15.8 at
+the 95th percentile, 1,632 draws against 2,748; with 500, no gain that can be told from the noise. What they still cost is mostly their nodes.
+
 What the levels cost at 128 by 128 (`depth_timing`, 30 Dec 2026, release, ticks mean / max in ms):
 
 | levels | 24 | 48 | 64 | 96 | 128 |

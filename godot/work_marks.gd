@@ -5,6 +5,7 @@ extends Node3D
 ## One he has only taken has none, it is ordered like the others. (In each dwarf's colour, nobody knew what they were.)
 
 const GameSpeed := preload("res://game_speed.gd")
+const OrderBoxes := preload("res://order_boxes.gd")
 
 ## Beats a second, on the player's time: they go on while the game is paused, when he looks for them.
 const BEAT := 1.1
@@ -29,6 +30,7 @@ func follow(sim: TerrierSim, world: TerrierView, level: int) -> void:
 	while _marks.size() < sim.dwarf_count():
 		var mark := MeshInstance3D.new()
 		mark.mesh = _box
+		mark.sorting_offset = OrderBoxes.UNDER
 		mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mark)
 		_marks.append(mark)

@@ -12,9 +12,9 @@ uniform float width = 0.06;
 uniform float fine = 0.02;
 uniform float faint = 0.4;
 uniform vec3 half_size = vec3(0.5);
-// 1 where the next block, up each axis and down it, is ordered too.
-uniform vec3 joined_up = vec3(0.0);
-uniform vec3 joined_down = vec3(0.0);
+// 1 where the next block, up each axis and down it, is ordered too: a bit per axis, in the instance's own data (order_boxes.gd).
+varying flat vec3 joined_up;
+varying flat vec3 joined_down;
 
 varying vec3 local;
 varying vec3 scale;
@@ -23,6 +23,9 @@ varying vec3 way;
 void vertex() {
 	local = VERTEX;
 	way = NORMAL;
+	ivec3 axes = ivec3(0, 1, 2);
+	joined_up = vec3((ivec3(int(INSTANCE_CUSTOM.r + 0.5)) >> axes) & ivec3(1));
+	joined_down = vec3((ivec3(int(INSTANCE_CUSTOM.g + 0.5)) >> axes) & ivec3(1));
 	scale = scale_of(MODEL_MATRIX);
 }
 
