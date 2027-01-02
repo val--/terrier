@@ -392,10 +392,10 @@ impl Sim {
         self.tasks.retain(|t| !gone.contains(&t.id));
         for i in 0..self.dwarves.len() {
             let d = &mut self.dwarves[i];
-            if (d.job.as_ref().and_then(Job::dig)).is_some_and(|j| gone.contains(&j.order)) {
-                let job = d.job.take();
+            let his = |job: &mut Job| job.dig().is_some_and(|j| gone.contains(&j.order));
+            if let Some(job) = d.job.take_if(his) {
                 d.idle = Idle::NoTask;
-                self.lay_down(i, job.as_ref().and_then(Job::dig));
+                self.let_go(i, &job);
                 self.stops.sync(i, &self.dwarves[i]);
             }
         }

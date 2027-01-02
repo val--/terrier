@@ -564,6 +564,93 @@ fn a_hauler_called_away_puts_his_item_down() {
     assert_eq!(stones, 1, "the stone lies where he left it");
 }
 
+/// Dwarf 0 called to eat, then to sleep, in the middle of each thing he does: what he had in hand is not lost, and the game saved at each
+/// tick of the change, then loaded, goes on the same, until he is back at work and the work is done.
+#[test]
+fn whatever_he_leaves_for_a_need_nothing_is_lost_and_a_load_goes_on_the_same() {
+    type Moment = fn(&Dwarf) -> bool;
+    let walks_to_dig: Moment = |d| d.job_target().is_some() && d.movement().is_some();
+    let digs: Moment = |d| d.activity() == Activity::Digging;
+    let fetches: Moment = |d| d.haul_job().is_some() && d.carrying().is_none();
+    let carries: Moment = |d| d.haul_job().is_some() && d.carrying().is_some();
+    let goes_to_lay: Moment = |d| d.job_target().is_some() && d.carrying().is_some();
+    let chats: Moment = |d| d.chatting_with().is_some();
+    let moments = [
+        ("walks to dig", walks_to_dig, false),
+        ("digs", digs, false),
+        ("fetches", fetches, false),
+        ("carries", carries, false),
+        ("goes to lay", goes_to_lay, true),
+        ("chats", chats, false),
+    ];
+    let stones = |sim: &Sim| {
+        let carried = (sim.dwarves().iter())
+            .filter(|d| d.carrying() == Some(ItemKind::Stone))
+            .count() as u32;
+        let lying: u32 = (sim.items_on_ground())
+            .filter(|i| i.1 == ItemKind::Stone)
+            .map(|i| i.2)
+            .sum();
+        carried + lying
+    };
+    for (what, moment, fill) in moments {
+        for (hunger, sleep) in [(HUNGER_URGENT, SLEEP_FULL), (HUNGER_FULL, SLEEP_URGENT)] {
+            let sim = Sim::with_world(5, flat_world(), &[cell(4, 4), cell(5, 4)]);
+            let mut sim = edited(&sim, |s| put_rations(s, cell(4, 12), 2));
+            if what != "chats" {
+                sim.order_dig(Pos::new(9, 2, 4)).unwrap();
+            }
+            if fill {
+                while !sim.tasks().is_empty() {
+                    sim.tick();
+                }
+                sim.order_fill(&[Pos::new(14, 3, 14)])[0].unwrap();
+            } else if what != "chats" {
+                sim.designate_stockpile(cell(16, 4), cell(16, 4)).unwrap();
+            }
+            let of = |sim: &Sim| sim.dwarves().iter().position(moment);
+            let mut waited = 0;
+            while of(&sim).is_none() {
+                sim.tick();
+                waited += 1;
+                assert!(waited < 5000, "{what}: never");
+            }
+            let i = of(&sim).unwrap();
+            let partner = sim.dwarves()[i].chatting_with();
+            let before = stones(&sim);
+            let mut sim = edited(&sim, |s| set_gauges(s, i, hunger, sleep));
+            let called =
+                |sim: &Sim| matches!(sim.dwarves()[i].why(), Why::Eat { .. } | Why::Sleep { .. });
+            for _ in 0..40 {
+                if called(&sim) {
+                    break;
+                }
+                sim.tick();
+                let json = sim.save_json();
+                assert_eq!(Sim::load_json(&json).unwrap(), sim, "{what}");
+            }
+            assert!(called(&sim), "{what}: he leaves it for his need");
+            assert_eq!(sim.dwarves()[i].carrying(), None, "{what}");
+            assert_eq!(sim.dwarves()[i].pastime(), None, "{what}");
+            if let Some(partner) = partner {
+                let partner = &sim.dwarves()[partner.0 as usize];
+                assert_eq!(partner.chatting_with(), None, "his chat ended too");
+            }
+            if !digs(&sim.dwarves()[1 - i]) && what != "digs" && what != "walks to dig" {
+                assert_eq!(stones(&sim), before, "{what}: no stone lost");
+            }
+            let mut loaded = Sim::load_json(&sim.save_json()).unwrap();
+            for t in 0..4000 {
+                assert_eq!(loaded.tick(), sim.tick(), "{what}, {t} ticks after");
+            }
+            assert_eq!(loaded.save_json(), sim.save_json(), "{what}");
+            assert!(sim.tasks().is_empty(), "{what}: the work is done");
+            assert!(!called(&sim), "{what}: his need is served");
+            assert_eq!(stones(&sim), u32::from(!fill && what != "chats"), "{what}");
+        }
+    }
+}
+
 #[test]
 fn a_meal_and_a_sleep_go_on_the_same_after_a_load() {
     let sim = Sim::with_world(1, flat_world(), &[cell(4, 4), cell(12, 12)]);

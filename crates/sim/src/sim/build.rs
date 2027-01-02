@@ -1,6 +1,6 @@
 //! Building with stones (`OrderKind::builds`): a dwarf goes to a stone, loose or stacked, his from the start as a hauler's is,
 //! carries it to a cell beside the one it goes in, and lays it there (`BUILD_HITS`). Whatever takes him off his task, he puts
-//! the stone down. With no stone in reach the order waits.
+//! the stone down (`leave`). With no stone in reach the order waits.
 
 use std::collections::VecDeque;
 
@@ -115,14 +115,6 @@ impl Sim {
         }
     }
 
-    /// Dwarf `i` leaves `job`: the stone he had for it lies where he is.
-    pub(super) fn lay_down(&mut self, i: usize, job: Option<&DigJob>) {
-        if job.is_some_and(|j| j.stone) {
-            let at = self.dwarves[i].pos;
-            self.items.drop_at(&self.world, at, ItemKind::Stone);
-        }
-    }
-
     /// `fail_task` for `job`, the task dwarf `i` is on, out of his record.
     pub(super) fn fail_job(
         &mut self,
@@ -131,8 +123,7 @@ impl Sim {
         reason: DigError,
         report: &mut TickReport,
     ) {
-        report.items_changed |= job.stone;
-        self.lay_down(i, Some(job));
+        report.items_changed |= self.let_go_task(i, job);
         self.fail_task(job.order, reason, report);
     }
 

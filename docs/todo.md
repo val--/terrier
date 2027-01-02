@@ -5,13 +5,9 @@ As of 2 January 2027. What is done is taken off; the ideas further away are in t
 
 ## Next
 
-Work through these in order. Keep the same seed, orders and recorded states for each refactor.
+Nothing is left here but the [features below](#features-after-that), each on the owner's word. For any refactor, keep the same seed, orders and recorded states.
 For each speed change, alternate the old and new versions at least twice each on the same machine ([performance.md](performance.md)).
 If a suspected cost is small, record the result and move on. The margin aimed at and the machines are in [Speed](#speed).
-
-1. **Simplify interruptions and needs**, just before the first new activity (berries, sleep at night), which will show what it has to allow.
-   Give each activity one place to say when it can stop, what progress it keeps and what it releases.
-   Check eating, sleeping and resuming work, including a save and reload.
 
 Put aside for now by the owner (2 January 2027): **more sounds**, such as crickets at night. Those there are ([Sounds](interface.md#sounds)) are to be judged by ear in play.
 

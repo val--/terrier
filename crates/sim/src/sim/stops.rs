@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use super::free_time::{Doing, Taken};
-use super::{DigJob, DigStage, Dwarf, Errand, Idle, Job, Sim};
+use super::{Dwarf, Errand, Idle, Sim};
 use crate::path::{MoveKind, moves};
 use crate::world::Pos;
 
@@ -99,19 +99,7 @@ impl Dwarf {
     }
 
     fn walk_end(&self) -> Option<Pos> {
-        let path = match (&self.job, &self.doing) {
-            (
-                Some(Job::Dig(DigJob {
-                    stage: DigStage::Walking { path } | DigStage::Fetching { path, .. },
-                    ..
-                })),
-                _,
-            ) => Some(path),
-            (Some(Job::Haul(haul)), _) => Some(haul.path()),
-            (Some(Job::Need(need)), _) => Some(need.path()),
-            (None, Some(Doing::Wander { path, .. } | Doing::Join { path, .. })) => Some(path),
-            _ => None,
-        };
+        let path = self.way_on();
         (path.and_then(VecDeque::back).copied()).or(self.step.as_ref().map(|s| s.to))
     }
 

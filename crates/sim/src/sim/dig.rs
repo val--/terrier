@@ -160,28 +160,11 @@ impl Sim {
 
     /// Dwarf `i` gives `job` up: his task stays in the list, for whoever can do it.
     pub(super) fn release(&mut self, i: usize, job: &DigJob, report: &mut TickReport) {
-        self.keep_progress(job);
-        report.items_changed |= job.stone;
-        self.lay_down(i, Some(job));
+        report.items_changed |= self.let_go_task(i, job);
         report.events.push(Event::TaskReleased {
             order: job.order,
             dwarf: self.dwarves[i].id,
         });
-    }
-
-    /// A dwarf leaves `job`, his task, undone: the hits he landed on its block stay with the task
-    /// (`Task::progress`), for whoever takes it next.
-    pub(super) fn keep_progress(&mut self, job: &DigJob) {
-        let DigStage::Digging { hits, .. } = job.stage else {
-            return;
-        };
-        if hits == 0 {
-            return;
-        }
-        let block = job.worked_block(&self.world);
-        if let Some(task) = self.tasks.iter_mut().find(|t| t.id == job.order) {
-            task.progress = Some((block, hits));
-        }
     }
 
     /// Digs or carves `pos` (the dwarf's work, `cause`), then applies the reveal rule around it

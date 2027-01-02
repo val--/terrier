@@ -3,7 +3,8 @@
 //! Orders, the task list and assignment are in `tasks`, the trap rule in `trap`, what a dwarf
 //! with no task does in `free_time`, what digging leaves on the ground and the stockpile in
 //! `items`, carrying items to the stockpile in `haul`, hunger and sleep in `needs`, how fast a
-//! step goes in `pace`, who may stop in a cell in `stops`, saves in `save`. Rooms are in `rooms`:
+//! step goes in `pace`, who may stop in a cell in `stops`, when a dwarf may leave what he is at and
+//! what he lets go of in `leave`, saves in `save`. Rooms are in `rooms`:
 //! the way in of one in `way_in`, its other ways out in `more`, where they come out in `outlets`,
 //! spiral stairs in `spiral`, rooms dug already in `dug`. Laying stones is in `build`, the fill
 //! orders in `fill`, adding rock under a world in `deepen`.
@@ -19,6 +20,7 @@ mod free_time;
 mod haul;
 mod items;
 mod kept;
+mod leave;
 mod more;
 mod needs;
 mod outlets;

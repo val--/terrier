@@ -309,7 +309,8 @@
   block is not mid-swing), its reservation released
   (`Event::TaskLeft`) and the hits he landed kept on the task (`Task::progress`, for a block or a
   tree; also when a digger loses his way to it): whoever takes it next goes on from there. A
-  hauler puts his item down where he stands. Urgent sleep comes first, even
+  hauler puts his item down where he stands. When each thing he does can be left, what it keeps and what he puts down
+  is said in one place, whatever takes him off it: the table at the top of `crates/sim/src/sim/leave.rs`. Urgent sleep comes first, even
   on the way to eat (hunger stops while he sleeps). Hungry, he walks to the nearest ration he can
   reach and nobody else counts on (loose or stacked; two dwarves never go for the same one), to a
   free cell beside it (`Sim::seats`: on its own cell only when there is none, off tasks' blocks

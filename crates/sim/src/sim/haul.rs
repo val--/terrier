@@ -228,7 +228,10 @@ impl Sim {
                         job.path.clear();
                     }
                 }
-                None => return self.give_up(i, job, report),
+                None => {
+                    report.items_changed |= self.let_go(i, &Job::Haul(job));
+                    return None;
+                }
             }
         }
         let at = self.dwarves[i].pos;
@@ -276,7 +279,10 @@ impl Sim {
                 job.path = path;
                 self.haul(i, job, report)
             }
-            None => self.give_up(i, job, report),
+            None => {
+                report.items_changed |= self.let_go(i, &Job::Haul(job));
+                None
+            }
         }
     }
 
@@ -305,17 +311,6 @@ impl Sim {
         place
     }
 
-    /// No place left for dwarf `i`'s haul: walking to the item, he lets it be; carrying it, he
-    /// puts it down loose on his cell (the one he leaves, in the middle of a move).
-    fn give_up(&mut self, i: usize, job: HaulJob, report: &mut TickReport) -> Option<HaulJob> {
-        if job.carrying {
-            self.items
-                .drop_at(&self.world, self.dwarves[i].pos, job.kind);
-            report.items_changed = true;
-        }
-        None
-    }
-
     /// After dwarf `i` put an item on a stack: when that leaves the stockpile no room for any
     /// loose item, no other hauler on his way and loose items lying, `StockpileFull`.
     fn full_yet(&self, i: usize, report: &mut TickReport) {
@@ -334,7 +329,7 @@ impl Sim {
     }
 
     /// Stockpile cell `cell` left the stockpile: the haulers bound for it are sent to another
-    /// free place at once (`place_again`), or give up as `give_up` does, so no haul counts on a
+    /// free place at once (`place_again`), or leave it (`let_go`), so no haul counts on a
     /// cell outside it, even mid-move.
     pub(super) fn left_stockpile(&mut self, cell: Pos) {
         for i in 0..self.dwarves.len() {
@@ -352,11 +347,9 @@ impl Sim {
                     }
                     self.dwarves[i].job = Some(Job::Haul(job));
                 }
-                None if job.carrying => {
-                    self.items
-                        .drop_at(&self.world, self.dwarves[i].pos, job.kind);
+                None => {
+                    self.let_go(i, &Job::Haul(job));
                 }
-                None => {}
             }
             self.stops.sync(i, &self.dwarves[i]);
         }

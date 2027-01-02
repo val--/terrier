@@ -31,8 +31,7 @@ use super::free_time::Taken;
 use super::stops::Room;
 use super::tasks::{manhattan, order_blocks};
 use super::{
-    DIG_HIT_TICKS, DigJob, DigStage, Dwarf, DwarfId, Errand, Event, ItemKind, Job, STACK_MAX, Sim,
-    TickReport,
+    DIG_HIT_TICKS, Dwarf, DwarfId, Errand, Event, ItemKind, Job, STACK_MAX, Sim, TickReport,
 };
 use crate::path::{FOOD_PENALTY, PathSearch, SLEEPER_PENALTY, STEP_TICKS, moves};
 use crate::world::{Dir, Pos};
@@ -401,43 +400,19 @@ impl Sim {
         }
     }
 
-    /// Dwarf `i`, between two moves or swings, turns to a need when one calls: below low with no
-    /// job and no pastime under way, below urgent whatever he does (unless he serves a need
-    /// already, or his pickaxe is up: mid-swing, not holding his last hit while a dwarf is on the
-    /// block, which may last a meal). Urgent sleep first, even on his way to eat (hunger stops
-    /// while he sleeps: a long walk to the food never empties his sleep); then hunger, when he
-    /// finds a ration to eat; then sleep.
+    /// Dwarf `i`, between two moves or swings, turns to a need when one calls, if what he is at gives way to it (`leave`). Urgent sleep first,
+    /// even on his way to eat; then hunger, when he finds a ration to eat; then sleep.
     pub(super) fn need_now(&mut self, i: usize, report: &mut TickReport) {
         if self.needs_off {
             return;
         }
-        let d = &self.dwarves[i];
-        let sleep_first = d.needs.level(Need::Sleep) >= NeedLevel::Urgent;
-        let free = match &d.job {
-            Some(Job::Need(NeedJob::Eat { left: 0, .. })) if sleep_first => false,
-            Some(Job::Need(_)) => return,
-            Some(Job::Dig(DigJob {
-                stage:
-                    DigStage::Digging {
-                        until_next,
-                        waiting: false,
-                        ..
-                    },
-                ..
-            })) if *until_next < self.swing_ticks(i) => return,
-            Some(_) => false,
-            None => d.doing.is_none(),
+        let (d, swing) = (&self.dwarves[i], self.swing_ticks(i));
+        let calls = |need: Need| {
+            let from = d.gives_way_to(need, swing);
+            from.is_some_and(|from| d.needs.level(need) >= from)
         };
-        let calls = |level: NeedLevel| {
-            level
-                >= if free {
-                    NeedLevel::Low
-                } else {
-                    NeedLevel::Urgent
-                }
-        };
-        let hungry = calls(d.needs.level(Need::Hunger));
-        let tired = calls(d.needs.level(Need::Sleep));
+        let (hungry, tired) = (calls(Need::Hunger), calls(Need::Sleep));
+        let sleep_first = tired && d.needs.level(Need::Sleep) >= NeedLevel::Urgent;
         let mut job = None;
         if sleep_first {
             job = self.plan_sleep(i).map(|j| (Need::Sleep, j));
@@ -448,26 +423,13 @@ impl Sim {
             job = self.plan_sleep(i).map(|j| (Need::Sleep, j));
         }
         let Some((need, job)) = job else { return };
-        let dwarf = self.dwarves[i].id;
-        match self.dwarves[i].job.take() {
-            Some(Job::Dig(dig)) => {
-                self.keep_progress(&dig);
-                report.items_changed |= dig.stone;
-                self.lay_down(i, Some(&dig));
-                report.events.push(Event::TaskLeft {
-                    order: dig.order,
-                    dwarf,
-                    need,
-                });
-            }
-            Some(Job::Haul(haul)) if haul.carrying => {
-                self.items
-                    .drop_at(&self.world, self.dwarves[i].pos, haul.kind);
-                report.items_changed = true;
-            }
-            _ => {}
+        if let Some(Job::Dig(dig)) = self.leave_all(i, report) {
+            report.events.push(Event::TaskLeft {
+                order: dig.order,
+                dwarf: self.dwarves[i].id,
+                need,
+            });
         }
-        self.end_free_time(i);
         self.dwarves[i].job = Some(Job::Need(job));
         self.stops.sync(i, &self.dwarves[i]);
     }
@@ -811,9 +773,8 @@ impl Sim {
                 if self.step_along(i, &mut path, Errand::Eat) {
                     return Some(NeedJob::Eat { food, path, left });
                 }
-                // The way was cut: he puts it down and looks again.
-                self.items.drop_at(&self.world, at, ItemKind::Ration);
-                report.items_changed = true;
+                // The way was cut: he looks again.
+                report.items_changed |= self.let_go_need(i, &NeedJob::Eat { food, path, left });
                 None
             }
             NeedJob::Eat { food, path, left } if left > 0 => {
