@@ -40,5 +40,6 @@ wind={
 [rendering]
 
 renderer/rendering_method="mobile"
+limits/global_shader_variables/buffer_size=524288
 anti_aliasing/quality/msaa_3d=1
 environment/defaults/default_clear_color=Color(0.16, 0.19, 0.23, 1)

@@ -77,6 +77,7 @@ extends Node
 ## with `--caps-only`, only caps.gd (no shot: the caps kept of the levels left; in no other run);
 ## with `--plants-only`, only plants.gd (no shot: nothing that grows is left out where it would show; in no other run);
 ## with `--stale-only`, only stale.gd (no shot: what is kept from one frame to the next is brought up to date; in no other run);
+## with `--many-orders-only --world=128`, only many_orders.gd (no shot: thousands of orders all have their markers as they are to be; in no other run);
 ## with `--golden-only`, only golden.gd (g01 to g16, the set two builds are compared on, tools/golden-shots; in no other run);
 ## with `--underground-only`, only underground.gd (72, an underground level on the map alone,
 ## with hidden caverns and without) then fort.gd (73, the fort of the player's screenshot; in no
