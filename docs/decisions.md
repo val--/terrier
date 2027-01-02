@@ -28,6 +28,11 @@ What was settled, tried or refused, and why, so that it is not proposed again or
 
 ## Rendering and speed
 
+- **Before adding more rules (2 January 2027)**, measure where larger colonies slow down, including the time a player waits for an order or preview,
+  and make it easier to change one activity without editing the others. Follow the [work in order](todo.md#next).
+  Keep changes small enough to check behaviour and measure speed separately.
+- **Speed is judged on the owner's desktop, with a comfortable margin (2 January 2027)**: no trial on his Intel laptop for now.
+
 | Tried or settled | Outcome |
 |---|---|
 | The sun's shadow map at 2048 pixels | **Refused, not to be proposed again.** The shadows boiled when things moved; still pictures did not show it. It stays at 4096. |

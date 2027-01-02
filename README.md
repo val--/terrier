@@ -32,7 +32,10 @@ What is missing most: food runs out and nothing makes more, stone has little use
 
 ## Ideas / to come
 
-Nothing here is a promise, nor in a fixed order. The longer notes are in [`PISTES.md`](PISTES.md) (in French).
+The [next work](docs/todo.md#next) comes before new rules: fill the gaps in the measurements, mend a hungry miner slow to see food, make orders and
+dwarves cheaper, give the game its first sounds, then simplify how dwarves interrupt work for their needs.
+
+The game ideas below are provisional. The longer notes are in [`PISTES.md`](PISTES.md) (in French).
 
 Small, under study:
 
@@ -40,7 +43,7 @@ Small, under study:
 - [ ] Berries to pick on the bushes, a first way to get food
 - [ ] A game opens on the dwarves at work, not on an empty meadow
 
-Next:
+Other ideas under study:
 
 - [ ] Dwarves sleep at night
 - [ ] The miner's new boots and trousers for the three other outfits
