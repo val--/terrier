@@ -101,6 +101,11 @@ pub struct TerrierSlice {
     /// a child of the terrain layer under its tiles' glyphs, over the backgrounds, redrawn each
     /// frame with the orders.
     hints: Rid,
+    /// The signs of the orders and the items that do not blink, over the tiles' glyphs; drawn again only when they change (`signs`, and the
+    /// pixels a cell has on screen). `tints`: what `hints` shows.
+    still: Rid,
+    signs: (f32, Vec<Sign>),
+    tints: Vec<((i32, i32), Rgb)>,
     /// The cells' backgrounds, one pixel per cell (`rgba`, row by row), drawn stretched without
     /// filtering.
     backgrounds: Option<Gd<CanvasTexture>>,
@@ -142,6 +147,9 @@ pub struct TerrierSlice {
     /// Canvas items over the map: the glow (added light) and the scanlines; whether either holds
     /// anything; their material, the glow's sprite.
     glow: Rid,
+    /// The glow of the orders, apart: they are many and stay put (`glowing`, where and in what colour).
+    order_glow: Rid,
+    glowing: Vec<(Vector2, Color, f32)>,
     crt: Rid,
     lit: bool,
     glow_material: Option<Gd<CanvasItemMaterial>>,
@@ -164,6 +172,9 @@ impl INode2D for TerrierSlice {
             terrain: Rid::Invalid,
             tile_items: Vec::new(),
             hints: Rid::Invalid,
+            still: Rid::Invalid,
+            signs: Default::default(),
+            tints: Vec::new(),
             backgrounds: None,
             rgba: Vec::new(),
             painted_level: None,
@@ -181,6 +192,8 @@ impl INode2D for TerrierSlice {
             fx: Lively::default(),
             dt: 0.0,
             glow: Rid::Invalid,
+            order_glow: Rid::Invalid,
+            glowing: Vec::new(),
             crt: Rid::Invalid,
             lit: false,
             glow_material: None,
@@ -205,16 +218,22 @@ impl INode2D for TerrierSlice {
         self.hints = rs.canvas_item_create();
         rs.canvas_item_set_parent(self.hints, self.terrain);
         rs.canvas_item_set_draw_index(self.hints, -1);
+        self.still = rs.canvas_item_create();
+        rs.canvas_item_set_parent(self.still, self.terrain);
+        rs.canvas_item_set_draw_index(self.still, 1);
 
         // Over the map's own drawing: the glow, added, then the scanlines.
         let parent = self.base().get_canvas_item();
-        self.glow = rs.canvas_item_create();
-        rs.canvas_item_set_parent(self.glow, parent);
-        rs.canvas_item_set_z_index(self.glow, 1);
-        rs.canvas_item_set_default_texture_filter(self.glow, CanvasItemTextureFilter::LINEAR);
         let mut add = CanvasItemMaterial::new_gd();
         add.set_blend_mode(BlendMode::ADD);
-        rs.canvas_item_set_material(self.glow, add.get_rid());
+        [self.glow, self.order_glow] = std::array::from_fn(|_| {
+            let glow = rs.canvas_item_create();
+            rs.canvas_item_set_parent(glow, parent);
+            rs.canvas_item_set_z_index(glow, 1);
+            rs.canvas_item_set_default_texture_filter(glow, CanvasItemTextureFilter::LINEAR);
+            rs.canvas_item_set_material(glow, add.get_rid());
+            glow
+        });
         self.glow_material = Some(add);
         self.glow_sprite = ImageTexture::create_from_image(&glow_image());
         self.crt = rs.canvas_item_create();
@@ -263,18 +282,58 @@ impl INode2D for TerrierSlice {
         self.draw_area(&map);
         self.draw_ladders(&map);
         self.draw_highlight(&map, &mut glows);
+        let mut glowing = Vec::new();
         if self.lively {
             for &(x, z) in &map.orders {
                 let order = color(slice::glyph(map.cell(x, z, None, true)).bg);
-                glows.push((cell_rect(x, z).center(), order, ORDER_GLOW));
+                glowing.push((cell_rect(x, z).center(), order, ORDER_GLOW));
             }
         } else {
             self.fx.clear();
         }
         drop(map);
         drop(bridge);
+        if glowing != self.glowing {
+            self.add_glows(self.order_glow, &glowing);
+            self.glowing = glowing;
+        }
         self.light(&glows);
         self.draw_usec = start.elapsed().as_micros() as i64;
+    }
+}
+
+/// What is drawn on a cell for an order or the items there: its sign, `size` of a whole one, and how many lie there, in the colour of theirs.
+#[derive(Clone, Copy, PartialEq)]
+struct Sign {
+    at: (i32, i32),
+    sign: Option<(Glyph, f32)>,
+    count: Option<(u32, Rgb)>,
+}
+
+/// The cells from `low` to `high` that may be on screen: nothing is drawn for the orders and the items of the others.
+#[derive(Clone, Copy)]
+struct Near {
+    low: [i32; 2],
+    high: [i32; 2],
+}
+
+/// By how many cells `Near` moves, and how far past the view it goes at least: a glow reaches out of its cell.
+const NEAR_STEP: f32 = 16.0;
+const NEAR_MARGIN: f32 = 4.0;
+
+impl Near {
+    /// The view from `min` to `max`, in cells.
+    fn of(min: Vector2, max: Vector2) -> Self {
+        let low = |v: f32| (((v - NEAR_MARGIN) / NEAR_STEP).floor() * NEAR_STEP) as i32;
+        let high = |v: f32| (((v + NEAR_MARGIN) / NEAR_STEP).ceil() * NEAR_STEP) as i32;
+        Self {
+            low: [low(min.x), low(min.y)],
+            high: [high(max.x), high(max.y)],
+        }
+    }
+
+    fn has(&self, x: i32, z: i32) -> bool {
+        (self.low[0]..=self.high[0]).contains(&x) && (self.low[1]..=self.high[1]).contains(&z)
     }
 }
 
@@ -288,9 +347,10 @@ struct Shown<'a> {
     origin: Vector2,
     /// A cell's size on screen, in pixels.
     cell_px: f32,
+    near: Near,
     /// The stockpile's cells on the level.
     zoned: BTreeSet<(i32, i32)>,
-    /// The cells of the orders shown, in the order given, and the same to look one up.
+    /// The cells of the orders shown, in `near`, in the order given, and the same to look one up.
     orders: Vec<(i32, i32)>,
     ordered: BTreeSet<(i32, i32)>,
 }
@@ -384,9 +444,11 @@ impl Shown<'_> {
 impl TerrierSlice {
     fn shown<'a>(&self, bridge: &'a TerrierSim) -> Shown<'a> {
         let level = bridge.view_level();
+        let near = self.near();
         let orders: Vec<(i32, i32)> = bridge
             .sim()
             .designations()
+            .filter(|&(p, _)| near.has(p.x, p.z))
             .filter(|&(p, _)| slice::shown_order(bridge.sim().world(), level, p))
             .map(|(p, _)| (p.x, p.z))
             .collect();
@@ -399,6 +461,7 @@ impl TerrierSlice {
             origin: glyph_origin(&font),
             font,
             cell_px: self.cell_px(),
+            near,
             zoned: slice::on_level(level, bridge.sim().stockpile().map(|(c, _)| c)),
             ordered: orders.iter().copied().collect(),
             orders,
@@ -406,7 +469,7 @@ impl TerrierSlice {
     }
 
     /// The orders and the items on the ground, and the tint of the orders just off the level.
-    fn draw_orders_and_items(&self, map: &Shown) {
+    fn draw_orders_and_items(&mut self, map: &Shown) {
         let (bridge, world, level) = (map.bridge, map.world(), map.level);
         let mut rs = RenderingServer::singleton();
         // Trees to fell: their sign on this level (`♣` on its own, the trunk above) stays on the
@@ -421,8 +484,9 @@ impl TerrierSlice {
         // under the dwarves. With more than one there, how many, small in the cell's bottom right
         // corner.
         // A target a dwarf has taken blinks (the queued block, the stone he fetches): drawn here
-        // each frame anyway, so the blink costs no repaint of the terrain layer.
-        let items = slice::shown_items(world, level, bridge.sim().items_on_ground());
+        // each frame, apart from those that stay as they are (`still`).
+        let lie = (bridge.sim().items_on_ground()).filter(|(p, ..)| map.near.has(p.x, p.z));
+        let items = slice::shown_items(world, level, lie);
         let lying = |x, z| items.get(&(x, z)).map(|&(kind, _)| Thing::Item(kind));
         let taken = slice::taken(bridge.sim(), level);
         let k = lively::blink(self.blink_clock, self.lively);
@@ -445,6 +509,14 @@ impl TerrierSlice {
                 slice::item_size(kind, slice::loose(map.cell(x, z, None, false)))
             })
         };
+        let mut still = Vec::new();
+        let mut show = |sign: Sign| {
+            if taken.contains(&sign.at) {
+                draw_sign(&mut rs, map.item, map, sign);
+            } else {
+                still.push(sign);
+            }
+        };
         for &(x, z) in &map.orders {
             let tree = felling.get(&(x, z)).copied();
             let mut g = look(map.cell(x, z, lying(x, z).or(tree), true), x, z);
@@ -455,39 +527,49 @@ impl TerrierSlice {
                 g.ch = s.ch;
                 size = 1.0;
             }
-            put_sized(&mut rs, map.item, &map.font, map.origin, x, z, g, size);
+            show(Sign {
+                at: (x, z),
+                sign: Some((g, size)),
+                count: None,
+            });
+        }
+        for (&(x, z), &(kind, n)) in &items {
+            let on_order = map.ordered.contains(&(x, z));
+            let g = look(map.cell(x, z, Some(Thing::Item(kind)), on_order), x, z);
+            show(Sign {
+                at: (x, z),
+                sign: (!on_order).then(|| (g, size_at(x, z))),
+                count: (n > 1 && map.cell_px >= COUNT_MIN_PX).then_some((n, g.fg)),
+            });
+        }
+        let still = (map.cell_px, still); // the glyphs are drawn for that size
+        if still != self.signs {
+            rs.canvas_item_clear(self.still);
+            for &sign in &still.1 {
+                draw_sign(&mut rs, self.still, map, sign);
+            }
+            self.signs = still;
         }
         // Orders given from the level just above or below: their cell's own fill tinted orange,
         // under its sign (`hints`, in the terrain layer), so the ground's sign and whatever stands
         // there stay on top; the hover names them (`pick`).
-        rs.canvas_item_clear(self.hints);
-        let tasks = (bridge.sim().tasks().iter()).map(|t| (t.target, t.kind));
+        let tasks = (bridge.sim().tasks().iter())
+            .map(|t| (t.target, t.kind))
+            .filter(|(p, _)| map.near.has(p.x, p.z));
+        let mut tints = Vec::new();
         for (x, z) in slice::off_level_orders(level, tasks, &map.orders).into_keys() {
             let at = (z * world.size().x + x) as usize * 4;
             let Some(&[r, g, b, _]) = self.rgba.get(at..at + 4) else {
                 continue;
             };
-            let tint = slice::off_level_tint([r, g, b]);
-            rs.canvas_item_add_rect(self.hints, cell_rect(x, z), color(tint));
+            tints.push(((x, z), slice::off_level_tint([r, g, b])));
         }
-        for (&(x, z), &(kind, n)) in &items {
-            let on_order = map.ordered.contains(&(x, z));
-            let g = look(map.cell(x, z, Some(Thing::Item(kind)), on_order), x, z);
-            if !on_order {
-                put_sized(
-                    &mut rs,
-                    map.item,
-                    &map.font,
-                    map.origin,
-                    x,
-                    z,
-                    g,
-                    size_at(x, z),
-                );
+        if tints != self.tints {
+            rs.canvas_item_clear(self.hints);
+            for &((x, z), tint) in &tints {
+                rs.canvas_item_add_rect(self.hints, cell_rect(x, z), color(tint));
             }
-            if n > 1 && map.cell_px >= COUNT_MIN_PX {
-                draw_count(&mut rs, map.item, &map.font, map.origin, x, z, n, g.fg);
-            }
+            self.tints = tints;
         }
     }
 
@@ -614,7 +696,8 @@ impl Drop for TerrierSlice {
         for &rid in self
             .tile_items
             .iter()
-            .chain(&[self.hints, self.terrain, self.glow, self.crt])
+            .chain(&[self.hints, self.still, self.terrain])
+            .chain(&[self.glow, self.order_glow, self.crt])
         {
             if rid.is_valid() {
                 RenderingServer::singleton().free_rid(rid);
@@ -861,6 +944,38 @@ impl TerrierSlice {
         self.base().get_global_transform_with_canvas().a.length() * CELL
     }
 
+    /// The cells that may be on screen: round where the camera is and where it was when the view was last moved, as it is moved before it moves it.
+    fn near(&self) -> Near {
+        let to_local = (self.base())
+            .get_global_transform_with_canvas()
+            .affine_inverse();
+        let view = self.map_view();
+        let (a, b) = (to_local * view.position, to_local * view.end());
+        let (mut min, mut max) = (a.coord_min(b), a.coord_max(b));
+        let camera = self.base().get_viewport().and_then(|v| v.get_camera_2d());
+        if let Some(camera) = camera {
+            let at = self.base().to_local(camera.get_global_position());
+            let half = view.size / 2.0 / camera.get_zoom();
+            (min, max) = (min.coord_min(at - half), max.coord_max(at + half));
+        }
+        Near::of(min / CELL, max / CELL)
+    }
+
+    /// Draws `item` anew with the light of `glows`: where, in what colour, how strong.
+    fn add_glows(&self, item: Rid, glows: &[(Vector2, Color, f32)]) {
+        let mut rs = RenderingServer::singleton();
+        rs.canvas_item_clear(item);
+        let Some(sprite) = self.glow_sprite.as_ref().map(|t| t.get_rid()) else {
+            return;
+        };
+        let half = Vector2::splat(GLOW_RADIUS * CELL);
+        for &(at, c, strength) in glows {
+            rs.canvas_item_add_texture_rect_ex(item, Rect2::new(at - half, half * 2.0), sprite)
+                .modulate(c.with_alpha(strength))
+                .done();
+        }
+    }
+
     /// The viewport the map is seen in: the mini-map's, or the window. The lively look keeps its chat
     /// signs inside it, and the scanlines and vignette cover it.
     fn map_view(&self) -> Rect2 {
@@ -1004,21 +1119,8 @@ impl TerrierSlice {
             return;
         }
         let mut rs = RenderingServer::singleton();
-        rs.canvas_item_clear(self.glow);
+        self.add_glows(self.glow, glows);
         rs.canvas_item_clear(self.crt);
-        let sprite = self.glow_sprite.as_ref().map(|t| t.get_rid());
-        if let Some(sprite) = sprite {
-            let half = Vector2::splat(GLOW_RADIUS * CELL);
-            for &(at, c, strength) in glows {
-                rs.canvas_item_add_texture_rect_ex(
-                    self.glow,
-                    Rect2::new(at - half, half * 2.0),
-                    sprite,
-                )
-                .modulate(c.with_alpha(strength))
-                .done();
-            }
-        }
         if crt {
             // The map's view (map_view), in this node's units.
             let to_local = self
@@ -1158,6 +1260,16 @@ fn put(
 ) {
     rs.canvas_item_add_rect(item, cell_rect(x, z), color(g.bg));
     draw_glyph(item, font, origin, x, z, g);
+}
+
+fn draw_sign(rs: &mut Gd<RenderingServer>, item: Rid, map: &Shown, sign: Sign) {
+    let (x, z) = sign.at;
+    if let Some((g, size)) = sign.sign {
+        put_sized(rs, item, &map.font, map.origin, x, z, g, size);
+    }
+    if let Some((n, fg)) = sign.count {
+        draw_count(rs, item, &map.font, map.origin, x, z, n, fg);
+    }
 }
 
 /// A cell's background and glyph, the glyph drawn at `size` (its share of a whole one), centred.
