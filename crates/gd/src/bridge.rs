@@ -2125,6 +2125,19 @@ impl TerrierSim {
             .collect()
     }
 
+    /// The sides of the full ones of `blocks` that are in the open: the block, then the way it faces.
+    #[func]
+    fn open_sides(&self, blocks: Array<Vector3i>) -> Array<Vector3i> {
+        let world = self.sim.world();
+        let ways = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(x, z)| Vector3i::new(x, 0, z));
+        (blocks.iter_shared())
+            .filter(|&b| world.is_full(to_pos(b)))
+            .flat_map(|b| ways.map(|way| (b, way)))
+            .filter(|&(b, way)| world.in_bounds(to_pos(b + way)) && !world.is_full(to_pos(b + way)))
+            .flat_map(|(b, way)| [b, way])
+            .collect()
+    }
+
     #[func]
     fn has_tree(&self, cell: Vector3i) -> bool {
         (self.sim.world().object_at(to_pos(cell))).is_some_and(|o| o.kind == ObjectKind::Tree)

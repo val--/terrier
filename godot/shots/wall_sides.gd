@@ -1,8 +1,9 @@
 extends RefCounted
-## Shots 132a to 132f (`--wall-sides-only --world=128`, in no other run): on the seed-42 world, 128 across, a cliff at least two levels high looked at cut one level over its
+## Shots 132a to 132g (`--wall-sides-only --world=128`, in no other run): on the seed-42 world, 128 across, a cliff at least two levels high looked at cut one level over its
 ## foot, the game paused. Fails unless the side of each of its blocks gives, with the dig tool, that block on its own level; a click there orders it
 ## and the view goes to its level; from over it again the cancel tool takes the order off by the same side; a drag along the foot orders the row; and the
-## floor before it is still a floor, and the block a dwarf is on his way to is marked before he strikes it.
+## floor before it is still a floor, and the block a dwarf is on his way to is marked before he strikes it;
+## looking only, the sides in the open are hatched with the tops.
 
 const ShotKit := preload("res://shots/kit.gd")
 ## How many blocks side by side the cliff's foot has.
@@ -112,6 +113,12 @@ func run() -> bool:
 	if not main._work_marks._marks[0].visible or main._work_marks._marks[0].get_instance_shader_parameter("taken") != 1.0:
 		return kit.fail("wall sides: the block he goes to is not marked")
 	await kit.shot("132f_taken")
+	kit.key(KEY_0)
+	await kit.frames(20)
+	await kit.shot("132g_hatched_on_its_face")
+	var open: int = main.sim.open_sides(main.sim.loose_orders(main.sim.view_level())).size() / 2
+	if not main._work_signs.visible or open == 0 or main._work_signs._sides.multimesh.instance_count != open:
+		return kit.fail("wall sides: looking only, %d sides hatched, %d in the open" % [main._work_signs._sides.multimesh.instance_count, open])
 	return true
 
 

@@ -1,7 +1,8 @@
 extends Node3D
 ## Looking only (key 0), the orders' orange is put away and a small sign stands where there is work to do (`TerrierSim.work_sites`): a yellow
 ## board on a post, turned to the camera. A room has a single one, with how many of its blocks are dug, and on its level a line round it on the
-## ground cut there; what is left to dig on that level, of a room or not, is hatched.
+## ground cut there; what is left to dig on that level, of a room or not, is hatched, on the sides
+## of its blocks that are in the open too: the whole block goes.
 
 const HudStyle := preload("res://hud_style.gd")
 
@@ -27,12 +28,29 @@ const LINE := 0.07
 const LINE_COLOR := Color("ffc13b")
 const HATCH := """shader_type spatial;
 render_mode unshaded, cull_disabled, shadows_disabled;
+// Never over a dwarf or a stone before the wall (xray.gd keep_clear).
+stencil_mode read, compare_greater, 1;
+// How far a raw wall stands out of its block (mesher.rs ROUGH_ROCK), and a little.
+const float ROUGH = 0.3;
 varying vec3 at;
 void vertex() {
 	at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	at.y = VERTEX.y;  // from the top down, where the stripes go on from it
+	vec3 seen = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	POSITION = PROJECTION_MATRIX * vec4(seen, 1.0);
+	if (abs(NORMAL.y) < 0.5) {
+		// A side stays where it is on the screen, but its depth is that of the facets before it, whatever is further out hiding it.
+		vec3 back = PROJECTION_MATRIX[3][3] > 0.5 ? vec3(0.0, 0.0, 1.0) : normalize(-seen);
+		float facing = dot(normalize(MODELVIEW_NORMAL_MATRIX * NORMAL), back);
+		vec4 nearer = PROJECTION_MATRIX * vec4(seen + back * ROUGH / max(facing, 0.25), 1.0);
+		POSITION.z = nearer.z / nearer.w * POSITION.w;
+		if (facing < 0.02) {
+			POSITION = vec4(0.0, 0.0, -2.0, 1.0);  // turned away
+		}
+	}
 }
 void fragment() {
-	float along = (at.x + at.z) * 1.6;
+	float along = (at.x + at.z + at.y) * 1.6;
 	float soft = max(fwidth(along), 0.02);
 	float stripe = smoothstep(0.24 + soft, 0.24, abs(fract(along) - 0.5) * 2.0);
 	ALBEDO = vec3(1.0, 0.66, 0.18);
@@ -48,6 +66,7 @@ var _loose: Array[Vector3i] = []
 var _drawn := Node3D.new()
 var _lines := MultiMeshInstance3D.new()
 var _hatched := MultiMeshInstance3D.new()
+var _sides := MultiMeshInstance3D.new()
 var _drawn_key := []
 var _left := 0.0
 var _key := []
@@ -83,8 +102,12 @@ func _init() -> void:
 	var tile := PlaneMesh.new()
 	tile.size = Vector2.ONE
 	tile.material = hatch
+	var side := QuadMesh.new()
+	side.size = Vector2.ONE
+	side.center_offset = Vector3(0.0, -0.5, 0.0)
+	side.material = hatch
 	add_child(_drawn, false, Node.INTERNAL_MODE_FRONT)
-	for one: Array in [[_lines, bar], [_hatched, tile]]:
+	for one: Array in [[_lines, bar], [_hatched, tile], [_sides, side]]:
 		var many := MultiMesh.new()
 		many.transform_format = MultiMesh.TRANSFORM_3D
 		many.mesh = one[1]
@@ -116,8 +139,10 @@ func follow(sim: TerrierSim, world: TerrierView, shown: int, stamp: int, camera:
 			_tell()
 	var turn := camera.global_rotation
 	var big := clampf(camera.size / NEAR, 1.0, MOST)
-	_draw_works(big)
+	_draw_works(sim, big)
 	_drawn.position.y = world.cut_height() + 0.02
+	if shown >= 0:  # as low as the walls are
+		_sides.scale.y = maxf(_drawn.position.y - world.drawn_height(shown), 0.01)
 	for i in get_child_count():
 		var sign := get_child(i) as Node3D
 		var place := places[i]
@@ -142,11 +167,13 @@ func _tell() -> void:
 
 
 ## The rooms on the level shown: the line round each, `big` times as wide, and the hatching.
-func _draw_works(big: float) -> void:
+func _draw_works(sim: TerrierSim, big: float) -> void:
 	var lines: Array[Transform3D] = []
 	var tiles: Array[Transform3D] = []
+	var sides: Array[Transform3D] = []
+	var blocks: Array[Vector3i] = []
 	var here := _works.filter(func(w: Dictionary) -> bool: return _shown >= 0 and w.has("low") and w.low.y <= _shown and w.high.y >= _shown)
-	var key := [here, _loose, snappedf(big, 0.05)]
+	var key := [here, _loose, snappedf(big, 0.05), sim.terrain_version()]
 	if key == _drawn_key:
 		return
 	_drawn_key = key
@@ -160,10 +187,16 @@ func _draw_works(big: float) -> void:
 			lines.append(Transform3D(Basis.from_scale(Vector3(wide, 0.03, size.z + wide)), mid + Vector3(size.x * side, 0.0, 0.0)))
 		for block: Vector3i in work.left:
 			if block.x >= work.low.x and block.x <= work.high.x and block.z >= work.low.z and block.z <= work.high.z:
-				tiles.append(Transform3D(Basis.IDENTITY, Vector3(block.x + 0.5, 0.0, block.z + 0.5)))
-	for block in _loose:
+				blocks.append(block)
+	blocks.append_array(_loose)
+	for block in blocks:
 		tiles.append(Transform3D(Basis.IDENTITY, Vector3(block.x + 0.5, 0.0, block.z + 0.5)))
-	for one: Array in [[_lines.multimesh, lines], [_hatched.multimesh, tiles]]:
+	var open := sim.open_sides(blocks)
+	for i in range(0, open.size(), 2):
+		var way := Vector3(open[i + 1])
+		var middle := Vector3(open[i].x + 0.5, 0.0, open[i].z + 0.5)
+		sides.append(Transform3D(Basis(Vector3.UP, atan2(way.x, way.z)), middle + way * 0.5))
+	for one: Array in [[_lines.multimesh, lines], [_hatched.multimesh, tiles], [_sides.multimesh, sides]]:
 		one[0].instance_count = one[1].size()
 		for i in one[1].size():
 			one[0].set_instance_transform(i, one[1][i])
