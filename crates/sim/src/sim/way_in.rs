@@ -284,7 +284,7 @@ impl Sim {
 
     /// The rooms begun that `cancel` would leave unfinished with `orders`. `reaches`: `self.reaches()` of this state.
     pub fn begun_with(&self, orders: &[OrderId], reaches: &[Reach]) -> Vec<RoomWork> {
-        let gone = self.cancelled_with(orders);
+        let gone: BTreeSet<OrderId> = self.cancelled_with(orders).into_iter().collect();
         let hit = |id: OrderId| (self.tasks.iter()).any(|t| t.in_room(id) && gone.contains(&t.id));
         let mut rooms = self.rooms_ordered(reaches);
         rooms.retain(|r| r.begun && hit(r.id));

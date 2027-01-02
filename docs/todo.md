@@ -10,7 +10,6 @@ For each speed change, alternate the old and new versions at least twice each on
 If a suspected cost is small, record the result and move on. The margin aimed at and the machines are in [Speed](#speed).
 
 1. **Answer the mouse faster**, the largest waits first (`many_orders_timing`, [performance.md](performance.md)):
-   - the cancel tool over 4,096 orders: 25 ms for its preview, as much for the cancel. `cancelled_with` and `drop_tasks` look each order up in a list;
    - the click that orders one dig: some 4 ms at 192, 7 at 256, nearly all of it the flood of the whole world (`Sim::reaches`). See whether it can use the
      regions kept (`kept_reaches`), as a drag does; they may come in another order, so check that the answers are the same.
 2. **Reduce the cost of drawing dwarves**, the largest part of a busy frame. Profile scripts, bones and draw calls with 30 and 50 at work

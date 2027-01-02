@@ -48,11 +48,14 @@ impl Sim {
     /// ordered (`OrderKind::Ladder`), through `cell` or, for its open top, through the block
     /// under it; lowest first. `None` when there is none.
     pub fn ladder_at(&self, cell: Pos) -> Option<Vec<Pos>> {
-        let part = |p: Pos| {
-            self.world.in_bounds(p)
-                && (self.world.is_ladder(p)
-                    || (self.tasks.iter()).any(|t| t.target == p && t.kind.is_ladder()))
-        };
+        self.ladder_among(cell, |p| {
+            (self.tasks.iter()).any(|t| t.target == p && t.kind.is_ladder())
+        })
+    }
+
+    /// `ladder_at`, `ordered` telling the blocks a ladder is ordered in.
+    fn ladder_among(&self, cell: Pos, ordered: impl Fn(Pos) -> bool) -> Option<Vec<Pos>> {
+        let part = |p: Pos| self.world.in_bounds(p) && (self.world.is_ladder(p) || ordered(p));
         let mut low = [cell, cell.down()].into_iter().find(|&p| part(p))?;
         while part(low.down()) {
             low = low.down();
@@ -319,31 +322,37 @@ impl Sim {
     ///
     /// One of a room's orders cancels what is left of the room, its ladder included.
     pub fn cancelled_with(&self, orders: &[OrderId]) -> Vec<OrderId> {
+        let orders: BTreeSet<OrderId> = orders.iter().copied().collect();
         let rooms: BTreeSet<u64> = (self.tasks.iter())
             .filter(|t| orders.contains(&t.id))
             .filter_map(|t| Some(t.room?.room.0))
             .collect();
         let of_room = |t: &Task| t.room.is_some_and(|r| rooms.contains(&r.room.0));
-        let all: Vec<OrderId> = (self.tasks.iter())
+        let all: BTreeSet<OrderId> = (self.tasks.iter())
             .filter(|t| orders.contains(&t.id) || of_room(t))
             .map(|t| t.id)
             .collect();
         self.with_ladders(&all)
     }
 
-    /// `orders` with what is left to dig of the ladders they are part of.
-    fn with_ladders(&self, orders: &[OrderId]) -> Vec<OrderId> {
-        let picked: Vec<&Task> = (self.tasks.iter())
-            .filter(|t| orders.contains(&t.id))
+    /// `orders` with what is left to dig of the ladders they are part of. A drag may take thousands: nothing here looks through all the
+    /// orders for each of them.
+    fn with_ladders(&self, orders: &BTreeSet<OrderId>) -> Vec<OrderId> {
+        let ordered: BTreeSet<Pos> = (self.tasks.iter())
+            .filter(|t| t.kind.is_ladder())
+            .map(|t| t.target)
             .collect();
-        let columns: Vec<Vec<Pos>> = (picked.iter())
-            .filter_map(|t| self.ladder_at(t.target))
-            .collect();
+        // The levels of those ladders, and the block over each.
+        let (mut levels, mut tops) = (BTreeSet::new(), BTreeSet::new());
+        for t in self.tasks.iter().filter(|t| orders.contains(&t.id)) {
+            if let Some(ladder) = self.ladder_among(t.target, |p| ordered.contains(&p)) {
+                tops.extend(ladder.last().map(|p| p.up()));
+                levels.extend(ladder);
+            }
+        }
         let of_ladder = |t: &Task| {
-            columns.iter().any(|c| {
-                (t.kind.is_ladder() && c.contains(&t.target))
-                    || (t.kind == OrderKind::Dig && c.last().map(|p| p.up()) == Some(t.target))
-            })
+            (t.kind.is_ladder() && levels.contains(&t.target))
+                || (t.kind == OrderKind::Dig && tops.contains(&t.target))
         };
         (self.tasks.iter())
             .filter(|t| orders.contains(&t.id) || of_ladder(t))
@@ -365,6 +374,7 @@ impl Sim {
     /// Takes `gone` off the task list (a cancel, or a ladder's orders gone with one that failed,
     /// `fail_task`): a dwarf who took one drops it at once, idle.
     pub(super) fn drop_tasks(&mut self, gone: &[OrderId]) {
+        let gone: BTreeSet<OrderId> = gone.iter().copied().collect();
         self.tasks.retain(|t| !gone.contains(&t.id));
         for i in 0..self.dwarves.len() {
             let d = &mut self.dwarves[i];
@@ -698,7 +708,7 @@ impl Sim {
         report: &mut TickReport,
     ) -> Vec<OrderId> {
         let task = *self.task(order);
-        let gone = self.with_ladders(&[order]);
+        let gone = self.with_ladders(&BTreeSet::from([order]));
         self.upset.extend(task.room.map(|r| r.room));
         let event = match self.ladder_at(task.target) {
             Some(column) if task.kind.is_ladder() || gone.len() > 1 => {

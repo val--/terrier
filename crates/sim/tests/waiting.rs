@@ -521,3 +521,65 @@ fn cancelling_one_order_of_a_ladder_cancels_its_remainder() {
     assert!(sim.world().is_ladder(top.down()));
     assert_eq!(sim.world().get(top.offset(0, -2, 0)), BlockKind::Rock);
 }
+
+/// A drag of the cancel tool over ladders, part dug or not begun, and plain digs around them takes what the rule says, told here one
+/// order at a time: each order picked, and what is left of the ladders (`Sim::ladder_at`) one of them is part of.
+#[test]
+fn cancelling_many_orders_takes_what_is_left_of_each_ladder() {
+    let mut sim = colony(3);
+    let mut first_levels = Vec::new();
+    for z in [1, 7, 12] {
+        let steps = ladder_steps(sim.world(), Pos::new(5, 5, z), 3, false);
+        let ids: Vec<OrderId> = (sim.order_ladder(&steps).into_iter())
+            .map(|(_, r)| r.expect("ordered"))
+            .collect();
+        first_levels.push(ids[1]);
+    }
+    tick_until(
+        &mut sim,
+        2000,
+        |e| matches!(*e, Event::OrderCompleted { order, .. } if first_levels.contains(&order)),
+    );
+    let rock: Vec<Pos> = (5..12)
+        .flat_map(|x| (0..16).flat_map(move |z| (2..7).map(move |y| Pos::new(x, y, z))))
+        .collect();
+    for y in 2..7 {
+        let level: Vec<Pos> = rock.iter().copied().filter(|p| p.y == y).collect();
+        sim.order_area(&level, OrderKind::Dig);
+    }
+    assert!(sim.tasks().len() > 200, "{} orders", sim.tasks().len());
+    let ladders = sim.tasks().iter().filter(|t| t.kind.is_ladder()).count();
+    assert!(ladders > 3, "{ladders} levels left of the ladders");
+
+    let mut more = 0;
+    for (x, z) in (4..12).flat_map(|x| (0..16).map(move |z| (x, z))) {
+        for (y, across) in [(3, 1), (4, 3), (5, 2), (6, 1), (2, 9)] {
+            let picked = sim.orders_on(|p| {
+                p.y == y && (x..x + across).contains(&p.x) && (z..z + across).contains(&p.z)
+            });
+            let columns: Vec<Vec<Pos>> = (sim.tasks().iter())
+                .filter(|t| picked.contains(&t.id))
+                .filter_map(|t| sim.ladder_at(t.target))
+                .collect();
+            let expected: Vec<OrderId> = (sim.tasks().iter())
+                .filter(|t| {
+                    picked.contains(&t.id)
+                        || columns.iter().any(|c| {
+                            (t.kind.is_ladder() && c.contains(&t.target))
+                                || (t.kind == OrderKind::Dig && c[c.len() - 1].up() == t.target)
+                        })
+                })
+                .map(|t| t.id)
+                .collect();
+            more += usize::from(expected.len() > picked.len());
+            assert_eq!(sim.cancelled_with(&picked), expected, "{x} {y} {z}");
+            let left: Vec<OrderId> = (sim.tasks().iter().map(|t| t.id))
+                .filter(|id| !expected.contains(id))
+                .collect();
+            let mut after = sim.clone();
+            assert_eq!(after.cancel(&picked), expected);
+            assert!(after.tasks().iter().map(|t| t.id).eq(left));
+        }
+    }
+    assert!(more > 5, "{more} picks took more than they held");
+}
