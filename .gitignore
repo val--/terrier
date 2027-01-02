@@ -8,9 +8,8 @@ godot/.godot/
 # tripo-cli's local state (the last task id)
 .tripo/
 
-# Texture the glTF import extracts from godot/models/*.glb; --import recreates it. Its .jpg.import
-# is tracked like every other .import file, so the texture keeps its uid and import settings.
-godot/models/*.jpg
+# The textures the glTF import extracts from the .glb (*_Color_*.jpg, tunic_a_*.png) are tracked on purpose: with their .import
+# tracked, Godot takes them for there already and does not extract them again, so a fresh checkout was without them.
 # Never ignore nor delete godot/models/bases/male_v3/male_v3_Color_*.jpg: it looks extracted too, but
 # finish_neck.py painted the throat in it, and not in the GLB. Its .import has no generator_parameters
 # (the md5 of the GLB's picture) on purpose: with them, Godot writes over it once that picture changes.
