@@ -75,7 +75,9 @@ const JOURNAL_ROOM := 160.0
 ## A normal game (no --shots, no --bench* but --bench-play) starts on a world this many cells across; --world=N
 ## overrides it. The sim's own default (48) is untouched: the shots, the benches (but --bench-play) and the tests
 ## keep it.
-const GAME_WORLD_SIDE := 128
+const GAME_WORLD_SIDE := 192
+## And with so many dwarves; --dwarves=N overrides it. The sim's own default (3) stays in the benches and the tests.
+const GAME_DWARVES := 10
 ## And so many levels high at least, a game saved with fewer too (TerrierSim.deepen): about 30 under the meadow, 20 over it. 24 without it, in the
 ## shots and the benches (but --bench-play) but with --deep.
 const GAME_WORLD_LEVELS := 48
@@ -396,7 +398,7 @@ var _cancel_then := Callable()
 
 
 func _ready() -> void:
-	# --dwarves=N starts with N dwarves (3 by default); the scripted shots film one.
+	# --dwarves=N starts with N dwarves (GAME_DWARVES by default, 3 in the benches but --bench-play); the scripted shots film one.
 	var filming := Array(OS.get_cmdline_user_args()).any(func(a): return a.begins_with("--shots="))
 	var dwarf_count := 1 if filming else 0
 	var across := Vector2i.ZERO  # the sim's own
@@ -430,6 +432,7 @@ func _ready() -> void:
 		else:
 			_start_view_3d()
 		across = Vector2i.ONE * GAME_WORLD_SIDE
+		dwarf_count = GAME_DWARVES
 	# A calm lowland, in broad flats; the broken one of the first versions with --broken-land, and in the shots and benches (but --bench-play), made for it,
 	# but with --calm-land.
 	var calm := "--calm-land" in OS.get_cmdline_user_args() or played and not "--broken-land" in OS.get_cmdline_user_args()
@@ -444,7 +447,7 @@ func _ready() -> void:
 				printerr("--dwarves takes a number of dwarves, 1 or more")
 				get_tree().quit(1)
 				return
-		# --world=N (N x N cells) or --world=XxZ (X east, Z south): another world size (128 x 128
+		# --world=N (N x N cells) or --world=XxZ (X east, Z south): another world size (192 x 192
 		# in a normal game, 48 x 48 in the shots and benches but --bench-play); the levels stay as they are.
 		elif arg.begins_with("--world="):
 			var sides := arg.trim_prefix("--world=").split("x")

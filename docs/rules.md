@@ -141,7 +141,7 @@
   lands (`dig_feel.gd`); on the map
   each hit flashes its cell as a dig does. No regrowth, stumps or species yet, and nothing uses
   the wood.
-- Dwarves and tasks: a new game has 3 dwarves (`START_DWARVES`) on the cells nearest the spawn,
+- Dwarves and tasks: a new game has 10 dwarves (`GAME_DWARVES` in `godot/main.gd`; 3 in the sim's own, `START_DWARVES`) on the cells nearest the spawn,
   each with an id and a name drawn from the seed; everything about a dwarf is in his `Dwarf`
   (so he can later leave for another game). An order becomes a task in the colony's list
   (`Sim::tasks`) at priority 4, from 1 (most urgent) to 7 (`Sim::set_priority`). Each tick, idle

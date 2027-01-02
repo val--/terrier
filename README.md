@@ -120,8 +120,8 @@ cargo test --release -p terrier-gd world_size_ -- --ignored --nocapture      # b
 ```sh
 cargo build
 godot --headless --path godot --import   # first time, or after adding a class_name script
-godot --path godot                       # play (128 x 128 cells; see "World size")
-godot --path godot -- --dwarves=50       # play with 50 dwarves (3 by default)
+godot --path godot                       # play (192 x 192 cells; see "World size")
+godot --path godot -- --dwarves=50       # play with 50 dwarves (10 by default)
 godot --path godot -- --world=48         # another world size: the old 48 x 48 here (see "World size")
 godot --path godot -- --caverns          # a world with hidden caverns (none by default, see "Rules")
 godot --path godot -- --broken-land      # the uneven lowland of the first versions

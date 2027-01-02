@@ -15,7 +15,7 @@ godot --path godot --rendering-method forward_plus -- --bench-matrix  # same und
 godot --path godot -- --bench-levels   # the same path with the level cut on, one level lower each turn
 godot --path godot -- --bench-layout   # ~20 s, camera still: 3D alone, with the mini-map, the full-screen map
 godot --path godot -- --bench-layout --dwarves=50
-godot --path godot -- --bench-play     # ~12 s: the game as it is played (128 x 128 x 48, level cut, mini-map, 3 dwarves, noon)
+godot --path godot -- --bench-play     # ~12 s: the game as it is played (192 x 192 x 48, level cut, mini-map, 10 dwarves, noon)
 godot --path godot -- --bench-play --eye --down=8  # with what a dwarf sees open, the cut 8 levels lower
 godot --path godot -- --bench-busy --dwarves=50 --world=256  # ~35 s: a colony digging, felling, hauling; CPU ms per frame
 ```
@@ -325,7 +325,7 @@ difference, and on a shot of the set (`tools/golden-set.txt`) that is in neither
 
 `--world=N` starts on a world N by N cells across, `--world=XxZ` on one X cells east by Z south
 (as many levels at any size), from 24 x 16 to 256 x 256 (`worldgen::check_size`); anything else quits
-with an error. Without it, a normal game starts on 128 by 128 (`GAME_WORLD_SIDE` in
+with an error. Without it, a normal game starts on 192 by 192 (`GAME_WORLD_SIDE` in
 `godot/main.gd`; `--world=48` brings back the old size). The sim's own default, 48 by 48, stays for its tests, the shots (`--shots`,
 every `--*-only`) and the benchmarks (`--bench*`, but `--bench-play`). It is the same mountainside at any size, not a stretched
 one: the noise keeps its scale, so a larger world has more meadow, hills and slope, not bigger
@@ -402,7 +402,18 @@ change) and the 3D level cut's caps (the whole world) grow the same way. Renderi
 less (the view shows as many cells); xvfb is software rendering, so only those ratios mean
 anything.
 
-Recommended: `--world=128`: at its opening zoom the map is 1741 px square, so it fills a
+A normal game starts on 192 by 192 with 10 dwarves since 2 Jan 2027, on 128 by 128 with 3 before. Measured then with 10 dwarves (Windows, RTX 4070,
+debug build, one run each; `--bench-busy` at 1280 x 720, `--bench-play` at 1846 x 1040), ms a frame:
+
+| | 128 | 192 | 256 |
+|---|---|---|---|
+| at work (`--bench-busy`): mean / 95th percentile / worst | 6.5 / 8.6 / 15 | 7.3 / 11 / 17 | 7.4 / 14 / 21 |
+| as played (`--bench-play`): median / 99th percentile | 5.0 / 6.5 | 5.0 / 7.2 | 6.0 / 8.8 |
+| every chunk's mesh, at the start | 205 | 430 | 765 |
+
+At 256 the frames where a block goes pass the 16.7 ms of 60 fps. With 3 dwarves the median at 128 was 2.9 ms.
+
+Recommended before that, with the sim unoptimised and then not (16 Dec 2026), `--world=128`: at its opening zoom the map is 1741 px square, so it fills a
 1280 x 720 window and nearly a 1846 x 1160 one; a new game's world takes about 0.12 s (generation and meshes), a dig
 order 2 ms and the worst tick about 10 ms (50 dwarves with 200 orders queued; 17 and 60 ms
 unoptimised, which set this limit). At 192 orders, block changes and the worst ticks double

@@ -18,7 +18,7 @@ extends Node
 ## dwarf, every tree the map shows within 30 cells felled, a stockpile beside them; after
 ## BUSY_WARMUP, BUSY_DURATION measured: the whole frame, main.gd's _process and its crown thinning per frame, the
 ## map's draw. Nothing else is told meanwhile: each line on the console took longer than the frame it told of.
-## With `play` set (`-- --bench-play`), the game as it is played: its world (128 x 128 x 48, calm land), its 3 dwarves, its
+## With `play` set (`-- --bench-play`), the game as it is played: its world (192 x 192 x 48, calm land), its 10 dwarves, its
 ## camera angle and zoom, the level cut and the mini-map on, at noon. The camera goes once round
 ## the first dwarf's start. `--down=N` cuts N levels lower; `--eye` opens what the first dwarf sees. One line for the
 ## frames, one for the GPU, whose total adds up the views drawn each frame, one for the adapter and the settings.
