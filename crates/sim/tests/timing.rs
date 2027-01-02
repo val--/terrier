@@ -507,6 +507,134 @@ fn large_order_timing() {
     }
 }
 
+/// What a player waits for with several thousand orders, against the world's size: 64 by 64 blocks dragged at once around the
+/// first dwarf, all of them idle before, in a world 48 levels high. `reachable`: the ground they stand on (`OrderKind::DigDown`);
+/// `waiting`: a level of rock with no way in; `none`: no order, to tell what the orders add. The drag's preview (`Sim::check_area`), its order, the tick after it, 600 more, the
+/// preview of a room under the ground with those orders left (`Sim::check_room_with`, for the access it gets by itself and for
+/// stairs), then the cancel tool over all that is left: its preview (`Sim::cancelled_with`), the cancel, the tick after it.
+/// Played `ROUNDS` times from a new game: the median of what is done once, each tick and each place of a room for its fastest.
+/// `played` is a digest of all that happened. `cargo test --release -p terrier-sim --test timing many_orders -- --ignored --nocapture`
+#[test]
+#[ignore = "timing, run on demand"]
+fn many_orders_timing() {
+    const ROUNDS: usize = 3;
+    const SIDE: i32 = 64;
+    for (across, dwarves) in [(192, 10), (192, 50), (256, 50)] {
+        for what in ["none", "reachable", "waiting"] {
+            let waiting = what == "waiting";
+            let mut once: [Vec<Duration>; 6] = Default::default();
+            let mut fastest: [Vec<Duration>; 3] = Default::default();
+            let mut told = String::new();
+            for _ in 0..ROUNDS {
+                let size = Pos::new(across, worldgen::DEFAULT_SIZE.y, across);
+                let mut sim = Sim::with_size(42, size, dwarves, true).deepened(24);
+                for _ in 0..600 {
+                    sim.tick();
+                }
+                let d = sim.dwarves()[0].pos;
+                let low = d.offset(-SIDE / 2, 0, -SIDE / 2);
+                let (kind, world) = (OrderKind::DigDown, sim.world());
+                let side = if what == "none" { 0 } else { SIDE };
+                let columns = (0..side).flat_map(|z| (0..side).map(move |x| (x, z)));
+                let targets: Vec<Pos> = columns
+                    .map(|(x, z)| low.offset(x, 0, z))
+                    .filter_map(|p| {
+                        if waiting {
+                            return Some(p.offset(0, -12, 0));
+                        }
+                        let ground = |y: &i32| world.is_standable(Pos::new(p.x, *y, p.z));
+                        let y = (1..world.size().y).rev().find(ground)?;
+                        Some(Pos::new(p.x, y - 1, p.z))
+                    })
+                    .filter(|&p| world.in_bounds(p))
+                    .collect();
+                let kind = if waiting { OrderKind::Dig } else { kind };
+
+                let reaches = sim.kept_reaches();
+                let clock = Instant::now();
+                let checked = sim.check_area(&targets, kind, &reaches);
+                once[0].push(clock.elapsed());
+                let clock = Instant::now();
+                let given = sim.order_area(&targets, kind);
+                once[1].push(clock.elapsed());
+                assert!(
+                    (checked.iter().map(Result::is_ok)).eq(given.iter().map(Result::is_ok)),
+                    "the preview tells what is ordered"
+                );
+                let given = sim.tasks().len();
+                let clock = Instant::now();
+                let mut said = format!("{:?}", sim.tick());
+                once[2].push(clock.elapsed());
+
+                let mut times: [Vec<Duration>; 3] = Default::default();
+                for _ in 0..600 {
+                    let clock = Instant::now();
+                    let report = sim.tick();
+                    times[0].push(clock.elapsed());
+                    said += &format!("{report:?}");
+                }
+                let reaches = sim.kept_reaches();
+                let mut planned = 0;
+                for (low, high) in room_boxes(d) {
+                    for (k, access) in [(1, None), (2, Some(Access::Stairs))] {
+                        let wish = RoomWish {
+                            access,
+                            ..RoomWish::default()
+                        };
+                        let clock = Instant::now();
+                        let plan = sim.check_room_with(low, high, wish, &reaches);
+                        times[k].push(clock.elapsed());
+                        planned += usize::from(plan.is_ok());
+                    }
+                }
+                for (best, times) in fastest.iter_mut().zip(times) {
+                    if best.is_empty() {
+                        *best = times;
+                    } else {
+                        (best.iter_mut().zip(times)).for_each(|(b, t)| *b = t.min(*b));
+                    }
+                }
+
+                let all: Vec<OrderId> = sim.tasks().iter().map(|t| t.id).collect();
+                let clock = Instant::now();
+                let would = sim.cancelled_with(&all);
+                once[3].push(clock.elapsed());
+                let clock = Instant::now();
+                let gone = sim.cancel(&all);
+                once[4].push(clock.elapsed());
+                assert_eq!(would, gone);
+                assert!(sim.tasks().is_empty(), "all cancelled");
+                let clock = Instant::now();
+                said += &format!("{:?}", sim.tick());
+                once[5].push(clock.elapsed());
+                let played = format!(
+                    "{given} of {} blocks ordered, {} left to cancel, {planned} of 98 rooms can be, played {:016x}",
+                    targets.len(),
+                    all.len(),
+                    digest(&(said + &sim.save_json())),
+                );
+                assert!(told.is_empty() || told == played, "the same game each time");
+                told = played;
+            }
+            let [check, order, next, would, cancel, after] = once.map(|mut t| {
+                t.sort();
+                t[ROUNDS / 2]
+            });
+            println!("{across} x {across}, {dwarves} dwarves, {what}: {told}");
+            println!("  drag: preview {check:.2?}, order {order:.2?}, the next tick {next:.2?}");
+            println!(
+                "  cancel: preview {would:.2?}, cancel {cancel:.2?}, the next tick {after:.2?}"
+            );
+            for (what, times) in ["  tick", "  room preview", "  room preview, stairs"]
+                .iter()
+                .zip(fastest)
+            {
+                report(what, times);
+            }
+        }
+    }
+}
+
 fn digest(text: &str) -> u64 {
     (text.bytes()).fold(0xcbf2_9ce4_8422_2325, |d, b| {
         (d ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)

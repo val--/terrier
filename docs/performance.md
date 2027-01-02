@@ -124,6 +124,20 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
   for the one before (31 Dec 2026, load average 2). It is the frame of the click; the tick after it takes about 3.5 ms.
   Most of the first two is the trap rule, asked for each block. Before the drag used the regions and the copy of the world
   the sim keeps, and followed the regions from row to row instead of finding them again, these were 8, 7, 7 and 29 ms.
+- `many_orders_timing` (64 by 64 blocks dragged at once, 48 levels; 2 January 2027, Ryzen 9 5950X, release, two runs, the first told; the second
+  gave up to 15% more, and up to half as much again for the rooms with no order). In ms; a room: mean / worst of 49 places. The regions where the dwarves can walk are given to
+  the previews, as the bridge keeps them. `reachable`: 3,400 orders on the ground they stand on; `waiting`: 4,096 in rock with no way in.
+
+  | | 192, 10 dwarves: none | reachable | waiting | 256, 50 dwarves: none | reachable | waiting |
+  |---|---|---|---|---|---|---|
+  | the drag's preview / its order | | 16 / 20 | 14 / 17 | | 22 / 32 | 23 / 29 |
+  | the tick after the order | | 5.9 | 3.8 | | 23 | 8.2 |
+  | ticks: mean / worst of 600 | 0.01 / 3.3 | 0.26 / 1.3 | 0.50 / 1.2 | 0.06 / 6.4 | 0.94 / 4.3 | 1.2 / 3.0 |
+  | the preview of a room | 2.6 / 2.9 | 9.7 / 13 | 5.5 / 5.9 | 6.6 / 7.8 | 15 / 19 | 8.4 / 11 |
+  | the same, with stairs | 4.8 / 11 | 60 / 358 | 9.8 / 22 | 12 / 44 | 67 / 560 | 15 / 57 |
+  | the cancel of all that is left: preview / cancel | | 15 / 16 | 25 / 27 | | 9 / 10 | 27 / 32 |
+
+  The stairs under many orders at the surface are the slowest by far. The ticks stay small.
 - `hover_query_timing_with_orders` (128 by 128 world, the hover check over the blocks around the
   first dwarf): on a block out of reach, the check also runs the trap rule on the world with every
   queued order done, as a drag does, so that a click refuses what would trap once reachable:
