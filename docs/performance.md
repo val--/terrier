@@ -133,11 +133,14 @@ case at a time with `<case> -- --ignored --nocapture --exact`):
   | the drag's preview / its order | | 16 / 20 | 14 / 17 | | 22 / 32 | 23 / 29 |
   | the tick after the order | | 5.9 | 3.8 | | 23 | 8.2 |
   | ticks: mean / worst of 600 | 0.01 / 3.3 | 0.26 / 1.3 | 0.50 / 1.2 | 0.06 / 6.4 | 0.94 / 4.3 | 1.2 / 3.0 |
-  | the preview of a room | 2.6 / 2.9 | 9.7 / 13 | 5.5 / 5.9 | 6.6 / 7.8 | 15 / 19 | 8.4 / 11 |
-  | the same, with stairs | 4.8 / 11 | 60 / 358 | 9.8 / 22 | 12 / 44 | 67 / 560 | 15 / 57 |
+  | the preview of a room | 2.3 / 2.4 | 2.7 / 7.4 | 3.1 / 3.5 | 3.7 / 3.9 | 3.7 / 4.6 | 4.3 / 4.9 |
+  | the same, with stairs | 2.5 / 3.0 | 5.1 / 29 | 3.3 / 4.0 | 4.3 / 14 | 7.9 / 27 | 5.0 / 14 |
   | the cancel of all that is left: preview / cancel | | 15 / 16 | 25 / 27 | | 9 / 10 | 27 / 32 |
 
-  The stairs under many orders at the surface are the slowest by far. The ticks stay small.
+  The rooms were measured again the same day, once what their plans have in common is worked out once (`trials.rs`). Before, with stairs under the
+  orders at the surface: 60 / 358 at 192, 67 / 560 at 256. A room is planned whole for each place its stairs could have, up to 37 times for one of 7 by 7, and each
+  plan did all the orders of the colony on a copy of the world, then flooded it to tell whether they cut the ground from the open air. That is now asked only
+  when the way in comes first to ground that is not under the sky, and told from what the plan itself changes.
 - `hover_query_timing_with_orders` (128 by 128 world, the hover check over the blocks around the
   first dwarf): on a block out of reach, the check also runs the trap rule on the world with every
   queued order done, as a drag does, so that a click refuses what would trap once reachable:

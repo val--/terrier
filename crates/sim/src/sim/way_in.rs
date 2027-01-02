@@ -6,6 +6,7 @@ use super::rooms::{RoomOrder, in_box};
 use super::spiral::is_well;
 use super::tasks::out_of_reach;
 use super::trap::do_orders;
+use super::trials::Trials;
 use super::way_search::Search;
 use super::{DigError, OrderId, OrderKind, RoomError, RoomPlan, RoomWish, Sim, walked};
 use crate::path::{Reach, moves};
@@ -140,29 +141,34 @@ impl Sim {
     /// gallery, its own ladder or a new one taken on up, or stairs when the room asked for them. `plan.shut` when there is none.
     pub(super) fn with_way_in(
         &self,
-        low: Pos,
-        high: Pos,
+        trials: &mut Trials,
+        (low, high): (Pos, Pos),
         wish: RoomWish,
         reaches: &[Reach],
-        mut plan: RoomPlan,
+        plan: RoomPlan,
     ) -> RoomPlan {
+        let own: Vec<(Pos, OrderKind)> =
+            (plan.steps.iter()).map(|&(p, kind, _)| (p, kind)).collect();
+        let mut search = Search::new(self, trials, (low, high), wish, reaches, own);
+        let plan = self.find_way_in(&mut search, plan, reaches);
+        search.end();
+        plan
+    }
+
+    /// `with_way_in`, by `search`.
+    fn find_way_in(&self, search: &mut Search, mut plan: RoomPlan, reaches: &[Reach]) -> RoomPlan {
         let world = &self.world;
-        let orders: Vec<(Pos, OrderKind)> = (self.tasks.iter().map(|t| (t.target, t.kind)))
-            .chain(plan.steps.iter().map(|&(p, kind, _)| (p, kind)))
-            .collect();
-        let mut after = World::clone(world);
-        do_orders(&mut after, &orders, &mut Vec::new());
+        let (low, high) = search.room();
         // Rock that would only be a pocket nobody gets into, shut in by its stairs, stays.
-        for p in sealed(&after, low, high, reaches) {
+        for p in sealed(search.after(), low, high, reaches) {
             plan.steps
                 .retain(|&(q, kind, _)| q != p || kind != OrderKind::Dig || !world.is_full(p));
         }
-        let mut search = Search::new(self, (low, high), wish, reaches, after, &orders);
         let (room, reached) = search.entered();
         if reached {
             return plan;
         }
-        search.start_from(&plan, &orders);
+        search.start_from(&plan);
         let mut ways = search.ways(&plan, &room);
         ways.sort_by_key(|w| w.key);
         search.nearest_first(&mut ways);
@@ -320,7 +326,13 @@ impl Sim {
     pub(super) fn reopen(&mut self, at: usize) {
         let room = self.rooms[at];
         let none = RoomPlan::default();
-        let plan = self.with_way_in(room.low, room.high, room.wish, &self.reaches(), none);
+        let plan = self.with_way_in(
+            &mut Trials::new(self),
+            (room.low, room.high),
+            room.wish,
+            &self.reaches(),
+            none,
+        );
         for &(target, kind, turn) in &plan.steps {
             let room = room.room;
             self.push_room_task(target, kind, super::RoomTurn { room, turn });

@@ -6,6 +6,7 @@
 //! plain digs, ladder levels and flights of stairs, each with its turn (`RoomTurn`): the floor's level and the access
 //! first, then the top level, and down. `Sim::assign` keeps to the turns; `Sim::cancel` takes the whole room.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -16,6 +17,7 @@ use super::more::{MORE_WAYS, MoreWay};
 use super::room_work::Work;
 use super::spiral::{climbs_into, is_pillar, is_well, leaves_joined, winds_through};
 use super::tasks::{manhattan, out_of_reach};
+use super::trials::Trials;
 use super::{
     DigError, Event, OrderId, OrderKind, Sim, Task, TickReport, WayIn, WayKind, check_blocks,
     walked,
@@ -242,8 +244,20 @@ impl Sim {
         wish: RoomWish,
         reaches: &[Reach],
     ) -> Result<RoomPlan, RoomError> {
+        self.check_room_in(&mut Trials::new(self), low, high, wish, reaches)
+    }
+
+    /// `check_room_with`, given what its plans have in common.
+    pub(super) fn check_room_in(
+        &self,
+        trials: &mut Trials,
+        low: Pos,
+        high: Pos,
+        wish: RoomWish,
+        reaches: &[Reach],
+    ) -> Result<RoomPlan, RoomError> {
         if wish.access != Some(Access::Stairs) {
-            return self.plan_with_ways(low, high, wish, reaches);
+            return self.plan_with_ways(trials, low, high, wish, reaches);
         }
         // With other ways out it keeps the stairs it has without them, though dwarves could get to it by those.
         if wish.more.iter().any(Option::is_some) {
@@ -251,7 +265,7 @@ impl Sim {
                 more: [None; super::MORE_WAYS],
                 ..wish
             };
-            if let Ok(plan) = self.check_room_with(low, high, alone, reaches)
+            if let Ok(plan) = self.check_room_in(trials, low, high, alone, reaches)
                 && (plan.way_in.as_ref()).is_some_and(|w| w.kind == WayKind::Stairs)
             {
                 let all = self.with_more_ways(low, high, wish, reaches, plan);
@@ -267,11 +281,11 @@ impl Sim {
                 ..wish
             };
             if self.has_stairs_out(low, high) {
-                return self.plan_with_ways(low, high, bare, reaches);
+                return self.plan_with_ways(trials, low, high, bare, reaches);
             }
             // Begun, all but their lowest flight.
             if let Some((foot, wall)) = self.last_flight_out(low, high) {
-                let mut plan = self.plan_with_ways(low, high, bare, reaches)?;
+                let mut plan = self.plan_with_ways(trials, low, high, bare, reaches)?;
                 if plan.way_in.is_none() && !plan.steps.iter().any(|s| s.0 == foot) {
                     plan.steps.insert(0, (foot, OrderKind::Step(wall), 0));
                     plan.way_in = Some(WayIn {
@@ -286,7 +300,7 @@ impl Sim {
                 entry: wish.entry.or(wish.at),
                 ..wish
             };
-            if let Ok(plan) = self.plan_ways(low, high, bare, out, reaches)
+            if let Ok(plan) = self.plan_ways(trials, low, high, bare, out, reaches)
                 && (plan.way_in.as_ref()).is_some_and(|w| w.kind == WayKind::Stairs)
             {
                 return Ok(plan);
@@ -297,7 +311,7 @@ impl Sim {
             at: wish.at.or(wish.entry),
             ..wish
         };
-        let plan = self.plan_with_ways(low, high, wish, reaches)?;
+        let plan = self.plan_with_ways(trials, low, high, wish, reaches)?;
         if plan.way_in.is_none() || plan.stairs_joined() {
             return Ok(plan);
         }
@@ -326,7 +340,8 @@ impl Sim {
                 at: Some(at),
                 ..wish
             };
-            (self.plan_with_ways(low, high, along, reaches).ok()).filter(RoomPlan::stairs_joined)
+            (self.plan_with_ways(trials, low, high, along, reaches).ok())
+                .filter(RoomPlan::stairs_joined)
         });
         if joined.is_some() || plan.stairs_go_on() {
             return Ok(joined.unwrap_or(plan));
@@ -345,7 +360,7 @@ impl Sim {
                 at: Some(at),
                 ..wish
             };
-            (self.plan_with_ways(low, high, there, reaches).ok())
+            (self.plan_with_ways(trials, low, high, there, reaches).ok())
                 .filter(|p| p.stairs_go_on() && stones(p) <= stones(&plan))
         });
         Ok(whole.unwrap_or(plan))
@@ -376,24 +391,26 @@ impl Sim {
     /// The room with the ways out `wish` asks for, and a way in when it needs one.
     fn plan_with_ways(
         &self,
+        trials: &mut Trials,
         low: Pos,
         high: Pos,
         wish: RoomWish,
         reaches: &[Reach],
     ) -> Result<RoomPlan, RoomError> {
-        self.plan_ways(low, high, wish, wish, reaches)
+        self.plan_ways(trials, low, high, wish, wish, reaches)
     }
 
     /// As `plan_with_ways`, its way in as `out` asks.
     fn plan_ways(
         &self,
+        trials: &mut Trials,
         low: Pos,
         high: Pos,
         wish: RoomWish,
         out: RoomWish,
         reaches: &[Reach],
     ) -> Result<RoomPlan, RoomError> {
-        let plan = match self.plan_room(low, high, wish, reaches) {
+        let plan = match self.plan_room(trials, low, high, wish, reaches) {
             // Dug already, to be given one more way out.
             Err(RoomError::Open) if wish.up > 0 || wish.more.iter().any(Option::is_some) => {
                 RoomPlan {
@@ -407,7 +424,7 @@ impl Sim {
         if plan.steps.is_empty() {
             return Err(RoomError::Open);
         }
-        Ok(self.with_way_in(low, high, out, reaches, plan))
+        Ok(self.with_way_in(trials, (low, high), out, reaches, plan))
     }
 
     /// For a room refused by `RoomError::NoRoof`, the nearest to it that could be: how many levels down, and how high. As high as
@@ -421,13 +438,14 @@ impl Sim {
         reaches: &[Reach],
     ) -> Option<(i32, i32)> {
         let height = high.y - low.y + 1;
+        let trials = Trials::new(self);
         let fits = |down: i32, height: i32| {
             let low = low.offset(0, -down, 0);
             let top = Pos::new(high.x, low.y + height - 1, high.z);
             let wish = wish.moved(-down);
             let roofed = (low.z..=high.z)
                 .all(|z| (low.x..=high.x).all(|x| self.world.is_full(Pos::new(x, top.y + 1, z))));
-            roofed && self.plan_room(low, top, wish, reaches).is_ok()
+            roofed && self.plan_room(&trials, low, top, wish, reaches).is_ok()
         };
         let lower = 1..=if stays { 0 } else { low.y };
         let shorter = (ROOM_HEIGHTS.0..height).rev();
@@ -440,19 +458,15 @@ impl Sim {
     /// The room and its access, wherever dwarves can get.
     fn plan_room(
         &self,
+        trials: &Trials,
         low: Pos,
         high: Pos,
         wish: RoomWish,
         reaches: &[Reach],
     ) -> Result<RoomPlan, RoomError> {
         let world = &self.world;
-        // Smoothing leaves its block where it is.
-        let going: BTreeSet<Pos> = (self.tasks.iter())
-            .filter(|t| !t.kind.is_smoothing())
-            .flat_map(|t| super::order_blocks(world, t.target, t.kind))
-            .collect();
         if wish.access == Some(Access::Spiral) && is_well(low, high) {
-            return self.check_well(low, high, &going, reaches);
+            return self.check_well(low, high, &trials.going, reaches);
         }
         let height = high.y - low.y + 1;
         if !(ROOM_HEIGHTS.0..=ROOM_HEIGHTS.1).contains(&height) {
@@ -463,8 +477,11 @@ impl Sim {
             .flat_map(|w| (0..height).map(|k| w.at.offset(0, k, 0)))
             .filter(|&p| !in_box(low, high, p))
             .collect();
-        let going: BTreeSet<Pos> = going.union(&others).copied().collect();
-        let ordered: BTreeSet<Pos> = self.designated_blocks().chain(others).collect();
+        let and_others = |blocks| match others.is_empty() {
+            true => Cow::Borrowed(blocks),
+            false => Cow::Owned(blocks | &others),
+        };
+        let (going, ordered) = (and_others(&trials.going), and_others(&trials.ordered));
         let level = |y: i32| {
             (low.z..=high.z).flat_map(move |z| (low.x..=high.x).map(move |x| Pos::new(x, y, z)))
         };

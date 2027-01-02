@@ -1,17 +1,17 @@
 //! The search for a room's way in (`Sim::with_way_in`): every way there could be from its walls and from the door of its stairs, and the best
 //! of them that leads out and cuts nobody off.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 
-use super::dug::Scratch;
 use super::rooms::wall_cells;
 use super::spiral::leaves_joined;
 use super::tasks::manhattan;
 use super::trap::{Was, do_orders, undo_orders};
+use super::trials::{Trials, blocks_of};
 use super::way_in::{floor_cells, inside_until};
 use super::{
-    Access, LADDER_WALLS, OrderKind, RoomPlan, RoomWish, Sim, WayIn, WayKind, check_blocks,
-    order_blocks, walked,
+    Access, LADDER_WALLS, OrderKind, RoomPlan, RoomWish, Sim, WayIn, WayKind, check_blocks, walked,
 };
 use crate::path::Reach;
 use crate::world::{Dir, Pos, World};
@@ -36,13 +36,14 @@ pub(super) struct Search<'a> {
     high: Pos,
     wish: RoomWish,
     reaches: &'a [Reach],
-    /// The world with every order done, those of the room too.
-    after: World,
-    /// The world as it is, to try orders on.
-    now: Scratch,
-    /// Whether the way must lead to the open air, and not only to ground walked now.
-    outdoors: bool,
-    /// The blocks the orders take.
+    /// With `Trials::after`, the world with every order done, those of the room too until `end`.
+    trials: &'a mut Trials,
+    /// The orders of the room, and what they changed there.
+    own: Vec<(Pos, OrderKind)>,
+    undo: Vec<(Pos, Was)>,
+    /// Whether the way must lead to the open air, and not only to ground walked now: looked for when it matters (`settle_outdoors`).
+    outdoors: Option<bool>,
+    /// The blocks the room's orders take.
     going: BTreeSet<Pos>,
     /// The door of the room's own stairs, and the way they rise.
     door: Option<(Pos, Dir)>,
@@ -51,76 +52,114 @@ pub(super) struct Search<'a> {
 }
 
 /// Whether `p` is the ground under the open air.
-fn sky(world: &World, p: Pos) -> bool {
+pub(super) fn sky(world: &World, p: Pos) -> bool {
     world.surface_level(p.x, p.z) == Some(p.y)
 }
 
 impl<'a> Search<'a> {
-    /// For the room between the cells of `room`; `after`: the world once `orders` are done.
+    /// For the room from `low` to `high`, whose orders are `own`.
     pub(super) fn new(
         sim: &'a Sim,
+        trials: &'a mut Trials,
         (low, high): (Pos, Pos),
         wish: RoomWish,
         reaches: &'a [Reach],
-        after: World,
-        orders: &[(Pos, OrderKind)],
+        own: Vec<(Pos, OrderKind)>,
     ) -> Self {
-        let world = &sim.world;
-        let mut now: Scratch = None;
-        // Ground walked now is no way in when the room cuts it off from the open air: stairs of one given up, that it digs the foot of.
-        let outdoors = (reaches.iter()).any(|r| r.cells().any(|p| sky(world, p)))
-            && !leaves_joined(
-                now.get_or_insert_with(|| World::clone(world)),
-                orders,
-                reaches,
-            );
+        let mut undo = Vec::new();
+        do_orders(trials.after(sim), &own, &mut undo);
         Self {
             sim,
             low,
             high,
             wish,
             reaches,
-            after,
-            now,
-            outdoors,
-            going: BTreeSet::new(),
+            trials,
+            going: blocks_of(sim, &own),
+            own,
+            undo,
+            outdoors: None,
             door: None,
             through: None,
         }
     }
 
+    /// Takes the room's orders back from `Trials::after`.
+    pub(super) fn end(mut self) {
+        undo_orders(self.trials.after(self.sim), &mut self.undo);
+    }
+
+    pub(super) fn room(&self) -> (Pos, Pos) {
+        (self.low, self.high)
+    }
+
+    /// The world with every order done, those of the room too.
+    pub(super) fn after(&mut self) -> &mut World {
+        self.trials.after(self.sim)
+    }
+
+    /// Ground walked now is no way in when the room cuts it off from the open air: stairs of one given up, that it digs the foot of.
+    fn settle_outdoors(&mut self) {
+        let (sim, reaches) = (self.sim, self.reaches);
+        let cuts_off = self.trials.under_the_sky(sim, reaches) && {
+            undo_orders(self.trials.after(sim), &mut self.undo);
+            self.trials.find_left(sim, reaches);
+            do_orders(self.trials.after(sim), &self.own, &mut self.undo);
+            !self.trials.leaves_joined(&self.undo, reaches)
+        };
+        self.outdoors = Some(cuts_off);
+    }
+
     /// The cells one gets to from the room's floor once the orders are done, and whether a way in is among them.
-    pub(super) fn entered(&self) -> (BTreeSet<Pos>, bool) {
-        let after = &self.after;
-        inside_until(after, floor_cells(after, self.low, self.high), |p| {
-            walked(self.reaches, p) && (!self.outdoors || sky(after, p))
+    pub(super) fn entered(&mut self) -> (BTreeSet<Pos>, bool) {
+        self.try_entering().unwrap_or_else(|| {
+            self.settle_outdoors();
+            self.try_entering().expect("settled")
         })
     }
 
+    /// `entered`, or `None` when it takes to know whether the way must lead to the open air (`settle_outdoors`): it comes first to ground
+    /// walked that is not.
+    fn try_entering(&mut self) -> Option<(BTreeSet<Pos>, bool)> {
+        let (low, high, reaches, outdoors) = (self.low, self.high, self.reaches, self.outdoors);
+        let after = &*self.after();
+        let unsure = Cell::new(false);
+        let entered = inside_until(after, floor_cells(after, low, high), |p| {
+            walked(reaches, p)
+                && (outdoors == Some(false) || sky(after, p) || {
+                    unsure.set(outdoors.is_none());
+                    unsure.get()
+                })
+        });
+        (!unsure.get()).then_some(entered)
+    }
+
     /// Finds what the ways go round, and the door they may go on from.
-    pub(super) fn start_from(&mut self, plan: &RoomPlan, orders: &[(Pos, OrderKind)]) {
+    pub(super) fn start_from(&mut self, plan: &RoomPlan) {
         let sim = self.sim;
         let world = &sim.world;
-        self.going = (orders.iter())
-            .flat_map(|&(p, kind)| order_blocks(world, p, kind))
-            .collect();
         self.door = (plan.access.as_ref())
             .filter(|a| a.kind == Access::Stairs)
             .and_then(|a| Some((*a.blocks.last()?, *a.rises.last()?)));
         self.through = self.door.filter(|&(p, rise)| {
             self.wish.access == Some(Access::Stairs)
                 && (plan.steps.iter()).any(|&(q, kind, _)| q == p && kind == OrderKind::Dig)
-                && !self.going.contains(&p.up())
+                && !self.going(p.up())
                 && check_blocks(world, p, OrderKind::Step(rise)).is_ok()
         });
+    }
+
+    /// Whether an order takes `p`.
+    fn going(&self, p: Pos) -> bool {
+        self.going.contains(&p) || self.trials.ordered.contains(&p)
     }
 
     /// Whether `p` is rock no order takes, that can be dug.
     fn free(&self, p: Pos) -> bool {
         let world = &self.sim.world;
         world.is_full(p)
-            && self.after.is_full(p)
-            && !self.going.contains(&p)
+            && self.trials.is_full_after(p)
+            && !self.going(p)
             && check_blocks(world, p, OrderKind::Dig).is_ok()
     }
 
@@ -254,7 +293,7 @@ impl<'a> Search<'a> {
             .map(step)
             .take_while(|&q| {
                 self.free(q)
-                    && !self.going.contains(&q.up())
+                    && !self.going(q.up())
                     && check_blocks(&self.sim.world, q, OrderKind::Step(out)).is_ok()
             })
             .collect();
@@ -282,21 +321,24 @@ impl<'a> Search<'a> {
             .collect();
         let sim = self.sim;
         let world = &sim.world;
-        let mut undo = Vec::new();
-        if let Some(door) = door {
-            undo.push((door, Was::Block(self.after.block(door))));
-            self.after.set_block(door, world.block(door));
-        }
-        do_orders(&mut self.after, &digs, &mut undo);
-        let leads = self.entered().1;
-        undo_orders(&mut self.after, &mut undo);
-        (leads
-            && leaves_joined(
-                self.now.get_or_insert_with(|| World::clone(world)),
-                &digs,
-                self.reaches,
-            ))
-        .then_some(digs)
+        let leads = |search: &mut Self| {
+            let mut undo = Vec::new();
+            let after = search.after();
+            if let Some(door) = door {
+                undo.push((door, Was::Block(after.block(door))));
+                after.set_block(door, world.block(door));
+            }
+            do_orders(after, &digs, &mut undo);
+            let entered = search.try_entering();
+            undo_orders(search.after(), &mut undo);
+            entered.map(|e| e.1)
+        };
+        // What is not known yet is asked of the world without this way.
+        let leads = leads(self).unwrap_or_else(|| {
+            self.settle_outdoors();
+            leads(self).expect("settled")
+        });
+        (leads && leaves_joined(self.trials.now(sim), &digs, self.reaches)).then_some(digs)
     }
 
     /// Puts first, of `ways` from the best, those nearest to where the way in is asked. It stays what it is when not asked anywhere, if

@@ -336,13 +336,21 @@ pub(super) fn stays_joined_whole(after: &World, changed: &[Pos], region: &Reach)
     joined_nearby(after, changed, region) || joined_by_flood(after, region)
 }
 
-fn joined_by_flood(after: &World, region: &Reach) -> bool {
+/// Whether the cells of `region` that are ground to stand on in `after` can all be walked to from one another, and there are some.
+pub(super) fn joined_by_flood(after: &World, region: &Reach) -> bool {
     let mut keep = region.cells().filter(|&c| after.is_standable(c));
     let Some(first) = keep.next() else {
         return false;
     };
     let reach = Reach::new(after, &[first]);
     keep.all(|c| reach.contains(c))
+}
+
+/// Whether a change of the blocks `changed` made a cell of `region` ground to stand on that `known`, found before it, does not hold.
+pub(super) fn new_ground(after: &World, changed: &[Pos], region: &Reach, known: &Reach) -> bool {
+    (changed.iter())
+        .flat_map(|b| [b.down(), *b, b.up()])
+        .any(|c| region.contains(c) && !known.contains(c) && after.is_standable(c))
 }
 
 /// How far around the changed blocks `joined_nearby` looks: horizontally, and up or down.
@@ -354,7 +362,7 @@ const NEARBY: (i32, i32) = (6, 3);
 /// path between two cells of `region` that are still standable then only needs its changed
 /// moves replaced, by these paths. So every such cell still reaches every other, from any spot:
 /// nothing is cut off. False proves nothing (`stays_joined` tells).
-fn joined_nearby(after: &World, changed: &[Pos], region: &Reach) -> bool {
+pub(super) fn joined_nearby(after: &World, changed: &[Pos], region: &Reach) -> bool {
     let (near, ends, joined) = ends_joined(after, changed, |c| region.contains(c));
     if ends.is_empty() {
         // No changed move between cells left standing. Cells away from the change are left

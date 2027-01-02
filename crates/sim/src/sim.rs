@@ -31,6 +31,7 @@ mod spiral;
 mod stops;
 mod tasks;
 mod trap;
+mod trials;
 mod way_in;
 mod way_search;
 
