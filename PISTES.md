@@ -100,3 +100,42 @@ colonie, la colonie produit et découvre, et ce qu'elle gagne renforce l'expédi
 - À quoi sert un bâtiment plutôt qu'une salle creusée : s'abriter en attendant de creuser, stocker,
   accueillir des marchands, loger un atelier ?
 - L'outil Combler pose déjà un sol, une pierre par bloc : les murs pourraient partir de là.
+
+## Descendre et monter autrement (étudié le 23 décembre 2026)
+
+**L'échelle posée, en rondins.** L'échelle d'aujourd'hui se creuse dans la roche ; celle-ci se
+dresserait dans le vide.
+
+- Un seul objet pour toute sa hauteur, un rondin par niveau. Elle tient sur un sol, et son sommet
+  doit donner sur une case où l'on tient debout.
+- Le même outil Échelle : il creuse les niveaux de roche et pose dans le vide, sans que le joueur
+  ait à choisir. Même vitesse de montée que l'échelle creusée.
+- Un nain va chercher les rondins ; s'il n'y en a pas, l'ordre attend. Ce serait la première vraie
+  construction du jeu. Elle apparaît de bas en haut.
+- On refuse de creuser sous son pied.
+- Elle sert à entrer dans une caverne par son plafond, à monter au milieu d'une grande salle ou
+  sur une corniche en surplomb.
+
+**La perche de pompier.** Une case, à la descente seulement, 2 à 3 ticks par niveau.
+
+- Il faut son signe, son modèle et une pose de glissade (l'icône existe : `godot/ui/icons/pole.svg`).
+- Ce serait le premier passage à sens unique : revoir l'accessibilité, le réveil des ordres qui
+  attendent et la règle qui évite de piéger un nain.
+- On refuse une perche dont le pied n'a aucun chemin pour remonter.
+
+**Ce que les autres jeux apprennent sur les escaliers.**
+
+- Un signe propre à l'escalier sur chaque niveau qu'il traverse.
+- Sous la coupe, montrer un ou deux niveaux, pas plus.
+- Montrer d'avance ce qu'un ordre va faire.
+- La coupe verticale manque presque partout : c'est une force à garder.
+
+## Autres envies (notées en décembre 2026)
+
+- **Les rêves d'un nain**, dans sa propre vue, pendant qu'il dort.
+- **La fatigue et le bonheur** : les échelles usent ceux qui y montent toute la journée, les salles
+  hautes plaisent.
+- **Dehors** : papillons le matin, étoile filante la nuit, bêtes sauvages la nuit.
+- **Des wagonnets** qui remontent la pierre : le jeu est vertical, le transport devrait l'être aussi.
+- **Une interface qui s'enrichit** : des cadrans et des pièces de machine qui apparaissent avec les
+  découvertes du nain savant.

@@ -12,7 +12,7 @@ in one 3D view. The interface is in English; the design notes ([`DESIGN.md`](DES
 | ![Night on the meadow, by the light of the headlamps](docs/screenshots/night.jpg) Night, by the light of the headlamps | ![The colony at work seen from near, a spiral stair in the room](docs/screenshots/crew.jpg) At the rock face, round a spiral stair |
 | ![The looks of a dwarf, and what he sees](docs/screenshots/looks.jpg) A dwarf's looks, and the world through his eyes | |
 
-## Where it stands (31 December 2026)
+## Where it stands (2 January 2027)
 
 What can be played today:
 
@@ -22,7 +22,7 @@ What can be played today:
   flight of stairs or a spiral, and can have more ways out. Anything out of reach waits for its way in.
 - **One view to understand it all**: the whole world, the level cut, and the planning view that opens the land over the colony. Signs, outlines and
   hatching say where work is going on and how far it is.
-- **Dwarves**: three to start with (it runs with 50), each with his name, face and clothes. They pick their tasks by priority and distance and can say why,
+- **Dwarves**: ten to start with (it runs with 50), each with his name, face and clothes. They pick their tasks by priority and distance and can say why,
   haul to the stockpile, keep out of each other's way on the stairs, get hungry and tired, rest and chat. Follow one, dress him, or look through his eyes.
 - **Time**: day and night, a light for each hour, mist, clouds, falling leaves and fireflies; pause, 1x, 2x and 4x.
 - **Supplies** always in sight: the food in days left, the logs and the stones.
@@ -86,10 +86,13 @@ Later:
 
 ## The details
 
-What the code does and why, by subject. The comments in the code refer to these by file and section.
+What the code does and why, by subject. The comments in the code refer to these by file and section. Whoever works on the game, a person or an AI agent,
+starts with [`AGENTS.md`](AGENTS.md): the rules of the work, the checks to run and the traps met.
 
 | | |
 |---|---|
+| [`docs/decisions.md`](docs/decisions.md) | What was settled, tried or refused, and why; what waits for the owner's word |
+| [`docs/todo.md`](docs/todo.md) | What is next, the faults known, what was never measured |
 | [`docs/rules.md`](docs/rules.md) | What the simulation does: the world, tasks, moves, needs, stockpiles, the save |
 | [`docs/interface.md`](docs/interface.md) | Keys and mouse, the 2D map and its signs, the layout of the screen, saving, pause |
 | [`docs/orders.md`](docs/orders.md) | Rooms, stairs, ladders, digging, the level cut and the planning view |
@@ -114,6 +117,9 @@ cargo test --release -p terrier-gd -- --ignored --nocapture   # chunk and level 
 cargo test --release -p terrier-sim --test timing -- --ignored --nocapture   # hover check, tick timing
 cargo test --release -p terrier-gd world_size_ -- --ignored --nocapture      # by world size (see "World size")
 ```
+
+The game also plays itself and takes pictures to check what is seen: `tools/xvfb-godot` and `tools/golden-shots` on Linux, `tools/win-shots` on Windows
+(["Build, run, check"](AGENTS.md#build-run-check)).
 
 ## Run
 

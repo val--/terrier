@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Runs the scripted checks of godot/debug_shots.gd on Windows, where there is no virtual display (tools/xvfb-godot, on Linux).
+
+It copies the game to out/trial/<name>/ and runs it from there, in windows off the screen that never take the keyboard: a key typed
+elsewhere would pause the game and fail the check. The copy's pointer is the script's own, not the mouse, and its saves are apart
+from the player's. The repository itself is not touched. Run `cargo build` and the import first.
+
+Usage: python tools/win-shots <name> <scenario>...
+  feet stairs rooms          the scenarios run by --feet-only, --stairs-only, --rooms-only (the list: godot/debug_shots.gd)
+  "meadow --world=128 --calm-land"   the same with arguments of its own
+  golden                     the 18 pictures of tools/golden-set.txt; compare two names with tools/compare-shots
+  creator                    every check and picture of the character creator
+  "--bench-busy --dwarves=30"        a bench (docs/performance.md): run alone after the others, its figures printed
+
+Pictures and logs go to out/trial/<name>/shots/. Exits 1 when one fails. TIMEOUT sets the seconds each may take (300)."""
+import concurrent.futures
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CREATOR = "res://creator/creator.tscn"
+GOLDEN = [("golden-fort", "", ["--golden-only"]), ("golden-land", "", ["--golden-only", "--world=128", "--calm-land"]),
+	("golden-creator", CREATOR, ["--only=golden"])]
+# Godot goes on after these, and may still exit with 0.
+BAD = re.compile(r"SCRIPT ERROR|SHADER ERROR|Parse Error|FAIL|panicked")
+
+
+def patch(file, *changes):
+	text = file.read_text(encoding="utf-8")
+	for pattern, new in changes:
+		text = re.sub(pattern, new, text)
+	file.write_text(text, encoding="utf-8", newline="")
+
+
+def copy(home):
+	"""The game as it is in the repository, changed for a window nobody sees. Only what changed is copied again."""
+	def newer(source, target):
+		to = pathlib.Path(target)
+		if not to.exists() or to.stat().st_mtime < os.stat(source).st_mtime or to.suffix in (".gd", ".cfg"):
+			shutil.copy2(source, target)
+	godot = home / "godot"
+	shutil.copytree(ROOT / "godot", godot, copy_function=newer, dirs_exist_ok=True)
+	there = {p.relative_to(ROOT / "godot") for p in (ROOT / "godot").rglob("*") if ".godot" not in p.parts}
+	for old in [p for p in godot.rglob("*") if ".godot" not in p.parts and p.is_file() and p.relative_to(godot) not in there]:
+		old.unlink()  # gone from the repository since
+	library = home / "target/debug/terrier_gd.dll"
+	library.parent.mkdir(parents=True, exist_ok=True)
+	shutil.copy2(ROOT / "target/debug/terrier_gd.dll", library)
+	for script in godot.glob("*.gd"):
+		patch(script, (r"(main\.)?get_viewport\(\)\.get_mouse_position\(\)", 'Engine.get_meta("pointer", Vector2(24, 20))'))
+	patch(godot / "shots/kit.gd", (r"Input\.warp_mouse\((\w+)\)", r'Engine.set_meta("pointer", \1)'))
+	for script in ("debug_shots.gd", "creator/shots.gd"):
+		patch(godot / script, (r'DisplayServer\.get_name\(\) != "X11"', 'DisplayServer.get_name() == "headless"'))
+	(godot / "override.cfg").write_text("[display]\nwindow/size/no_focus=true\n", encoding="utf-8")
+
+
+def run(home, name, scene, args):
+	"""Runs one; gives what to say of it and whether it went well."""
+	shots = home / "shots"
+	log = shots / (name + ".log")
+	player = home / "players" / name  # its saves and choices
+	shutil.rmtree(player, ignore_errors=True)
+	player.mkdir(parents=True)
+	bench = name.startswith("bench")
+	command = [shutil.which(os.environ.get("GODOT", "godot_console")) or "godot_console", "--path", str(home / "godot"),
+		"--position", "12000,12000", "--resolution", "1280x720"]
+	command += [] if bench else ["--fixed-fps", "10"]  # a frame is a tenth of a second whatever it takes to draw
+	command += ([scene] if scene else []) + ["--"] + ([] if bench else ["--shots=" + shots.as_posix()]) + args
+	began, why = time.time(), ""
+	with open(log, "wb") as out:
+		game = subprocess.Popen(command, stdout=out, stderr=out, stdin=subprocess.DEVNULL, env=dict(os.environ, APPDATA=str(player)),
+			shell=command[0].lower().endswith((".cmd", ".bat")))
+		while game.poll() is None:
+			time.sleep(0.5)
+			if b"SCRIPT ERROR" in log.read_bytes():
+				why = "script error"
+			elif time.time() - began > float(os.environ.get("TIMEOUT", 300)):
+				why = "too long"
+			if why:
+				subprocess.run(["taskkill", "/T", "/F", "/PID", str(game.pid)], capture_output=True)  # this one only
+				game.wait()
+				break
+	text = log.read_text(encoding="utf-8", errors="replace")
+	bad = [line for line in text.splitlines() if BAD.search(line)]
+	good = game.returncode == 0 and not why and not bad
+	said = [f"{'ok  ' if good else 'FAIL'} {name} {why or 'exit %d' % game.returncode}, {time.time() - began:.0f} s"] + bad[:5]
+	if bench:
+		said += [line for line in text.splitlines() if re.match(r"(bench|busy|play)", line)]
+	if not good:
+		said.append(f"     see {log}")
+	return "\n".join(said), good
+
+
+def main():
+	if len(sys.argv) < 3 or sys.argv[1].startswith("-") or not re.fullmatch(r"[\w.-]+", sys.argv[1]):
+		print(__doc__, file=sys.stderr)
+		return 2
+	if os.name != "nt":
+		print("win-shots: for Windows; on Linux, tools/xvfb-godot and tools/golden-shots", file=sys.stderr)
+		return 2
+	home = ROOT / "out/trial" / sys.argv[1]
+	todo, benches = [], []
+	for asked in sys.argv[2:]:
+		first, *more = asked.split()
+		if first == "golden":
+			todo += GOLDEN
+		elif first == "creator":
+			todo.append(("creator", CREATOR, more))
+		elif first.startswith("--"):
+			benches.append(("bench%d" % (len(benches) + 1), "", [first] + more))
+		else:
+			if first == "saving":
+				more.append("--save=" + (home / "shots/saving.save").as_posix())
+			todo.append((first, "", [f"--{first}-only"] + more))
+	copy(home)
+	(home / "shots").mkdir(exist_ok=True)
+	good = True
+	with concurrent.futures.ThreadPoolExecutor(3) as pool:
+		for said, went in pool.map(lambda one: run(home, *one), todo):
+			print(said, flush=True)
+			good = good and went
+	for one in benches:
+		said, went = run(home, *one)
+		print(said, flush=True)
+		good = good and went
+	return 0 if good else 1
+
+
+if __name__ == "__main__":
+	sys.exit(main())
