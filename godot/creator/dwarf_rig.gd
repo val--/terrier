@@ -371,7 +371,7 @@ func _add_skinned(p: Dictionary) -> Array:
 		mi.get_parent().remove_child(mi)
 		mi.owner = null
 		mi.name = "Slot_%s_%s" % [p.slot, mi.name]
-		mi.skin = skin
+		mi.skin = _shared_skin(skin)
 		skeleton.add_child(mi)
 		mi.transform = rel
 		mi.skeleton = NodePath("..")
@@ -380,6 +380,17 @@ func _add_skinned(p: Dictionary) -> Array:
 	for mi in out:
 		_tint_piece(p, mi)
 	return out
+
+
+## The skin of a mesh he already wears when it binds the same bones in the same way, else `skin`: Godot works out every bone again for each skin
+## of a skeleton, every frame.
+func _shared_skin(skin: Skin) -> Skin:
+	for worn in skeleton.find_children("*", "MeshInstance3D", false, false):
+		var other: Skin = worn.skin
+		if other != null and other.get_bind_count() == skin.get_bind_count() and range(skin.get_bind_count()).all(func(i: int) -> bool:
+				return other.get_bind_name(i) == skin.get_bind_name(i) and other.get_bind_pose(i).is_equal_approx(skin.get_bind_pose(i))):
+			return other
+	return skin
 
 
 ## How much of its texture's own hues a hat keeps under its colour (tint.gdshader): its paint is even.
