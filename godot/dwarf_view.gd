@@ -875,7 +875,10 @@ func follow_sim(side: Vector3, delta: float) -> void:
 		at = sim.dwarf_position(index) + _side + _ladder + _step + _nearer
 	# On a low level's slope, as low as it; on a ladder, which stands whole, where he is.
 	real_y = at.y
-	position = Vector3(at.x, lerpf(world.drawn_height(at.y), at.y, quiet), at.z)
+	# Standing, he is not placed again: Godot would work out anew where all he wears and holds is.
+	var placed := Vector3(at.x, lerpf(world.drawn_height(at.y), at.y, quiet), at.z)
+	if position != placed:
+		position = placed
 	_darken(delta)
 	_give_feet()
 	var activity: String = kind if climbing else sim.dwarf_activity(index)
@@ -947,19 +950,23 @@ func follow_sim(side: Vector3, delta: float) -> void:
 
 ## What he carries, as large as it lay there when he takes it, to his size once in his hands.
 func _size_held() -> void:
+	var size := Vector3.ONE * lerpf(1.0 / SIZE, 1.0, _gestures.held())
 	for item in [load_node, log_node]:
-		if item != null:
-			item.scale = Vector3.ONE * lerpf(1.0 / SIZE, 1.0, _gestures.held())
+		if item != null and item.scale != size:
+			item.scale = size
 
 
 ## Turns to `way` (radians), at a rate that builds up and dies down, `ease` per second: at its full rate from the first, he snapped round a corner.
 func turn_to(way: float, ease: float, delta: float) -> void:
 	var left := minf(delta, 0.5)
+	var turned := rotation
 	while left > 0.0:
 		var t := minf(left, 1.0 / 60.0)
-		_turning += (angle_difference(rotation.y, way) * ease * ease - _turning * 2.0 * ease) * t
-		rotation.y += _turning * t
+		_turning += (angle_difference(turned.y, way) * ease * ease - _turning * 2.0 * ease) * t
+		turned.y += _turning * t
 		left -= t
+	if rotation != turned:
+		rotation = turned
 
 
 ## Goes to `side` aside of his way, gathering speed and slowing down: at full speed from the first, he was thrown a hand's breadth aside in a frame.
@@ -1503,6 +1510,10 @@ func climb_peak_speed(kind: String, seconds: float) -> float:
 	return peak * steps / seconds
 
 
+## Where the marker was last put.
+var _marker_lies := Transform3D()
+
+
 ## The ring lies on the ground under the dwarf: on the slope of a ramp, and during a climb on
 ## the floor below until the body is past the edge, then on the one above. On a ladder there is no
 ## ground under him: it shrinks away as he steps onto the ladder (gone RING_OFF of the way on), and
@@ -1519,8 +1530,10 @@ func _place_marker(climbing: bool) -> void:
 		normal = Vector3(normal.x, normal.y / maxf((world.drawn_height(real_y + 0.01) - world.drawn_height(real_y)) * 100.0, 0.1), normal.z).normalized()
 	var size := 1.0 - clampf(_ladder.length() / (LADDER_REACH * RING_OFF), 0.0, 1.0)
 	_marker.visible = size > 0.05
-	_marker.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, normal)).scaled(Vector3.ONE * maxf(size, 0.05)),
-		ground + normal * 0.03)
+	var lies := Transform3D(Basis(Quaternion(Vector3.UP, normal)).scaled(Vector3.ONE * maxf(size, 0.05)), ground + normal * 0.03)
+	if lies != _marker_lies:
+		_marker_lies = lies
+		_marker.global_transform = lies
 	_shade_soles()
 
 

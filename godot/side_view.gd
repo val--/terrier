@@ -59,6 +59,9 @@ var _wait := 0.0
 ## What it was last drawn for: all `_draw` shows but its own size, which has it drawn anew by itself, and the levels' names
 ## (`level_zero`), which change only with a new scene or the world's height, `size_of`.
 var _drawn := []
+## Where each dwarf goes, and the size of the view they were worked out for.
+var _spots := PackedVector2Array()
+var _spots_size := Vector2.ZERO
 
 
 ## The least it is shown at.
@@ -106,7 +109,9 @@ func follow(delta: float, centre: Vector3, turned: Basis, across: float, level: 
 			_picture = ImageTexture.create_from_image(image)
 		else:
 			_picture.update(image)
-	var drawn := [_centre, _turned, _across, _level, _pointed, turn, size_of, _picture, _dwarf_spots()]
+	_spots = _dwarf_spots()
+	_spots_size = size
+	var drawn := [_centre, _turned, _across, _level, _pointed, turn, size_of, _picture, _spots]
 	if drawn != _drawn:
 		_drawn = drawn
 		queue_redraw()
@@ -114,9 +119,16 @@ func follow(delta: float, centre: Vector3, turned: Basis, across: float, level: 
 
 ## Where each dwarf goes, on a whole pixel: his steps between two of them show nothing.
 func _dwarf_spots() -> PackedVector2Array:
+	# As `place_of` has it, what is the same for all worked out once.
 	var spots := PackedVector2Array()
+	var right := RIGHTS[turn]
+	var from := 0.0 if turn < 2 else float(_wide())
+	var middle := _column(_centre)
+	var foot := _shown().end.y
+	var each := _each()
 	for i in sim.dwarf_count():
-		spots.append(place_of(sim.dwarf_position(i) + Vector3(0.0, 0.5, 0.0)).round())
+		var at := sim.dwarf_position(i) + Vector3(0.0, 0.5, 0.0)
+		spots.append(Vector2(size.x / 2.0 + (at.dot(right) + from - middle) * _across, foot - at.y * each).round())
 	return spots
 
 
@@ -166,7 +178,7 @@ func _draw() -> void:
 	if _picture != null and to > from:
 		draw_texture_rect_region(_picture, Rect2(_spot(from, levels), Vector2((to - from) * _across, shown.size.y)),
 			Rect2(from, 0.0, to - from, levels))
-	var spots := _dwarf_spots()
+	var spots := _spots if _spots_size == size else _dwarf_spots()
 	for i in spots.size():
 		var spot := spots[i]
 		if spot.x > shown.position.x + DWARF and spot.x < shown.end.x - DWARF:
