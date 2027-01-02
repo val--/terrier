@@ -18,7 +18,7 @@ const MOST := 90.0
 
 var kit: ShotKit
 var main: Node3D
-## Each sound played: [kind, where, muffled].
+## Each sound played but the birds': [kind, where, muffled].
 var heard := []
 var strokes := []
 
@@ -40,7 +40,9 @@ func run() -> bool:
 	await kit.park_mouse()
 	if not AudioServer.is_bus_mute(0):
 		return kit.fail("sounds: a scripted run is heard")
-	main.sounds.played.connect(func(kind, at, muffled): heard.append([kind, at, muffled]))
+	main.sounds.played.connect(func(kind, at, bus):
+		if bus != Sounds.AIR:
+			heard.append([kind, at, bus == Sounds.MUFFLED]))
 	main.dwarves[0].impact.connect(func(e): strokes.append(e))
 	return await _walk() and await _dig(ROCK, "rock", false) and await _dig(_turf(), "earth", false) and await _unseen() \
 		and await _fell() and await _pause() and await _key()

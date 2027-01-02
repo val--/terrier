@@ -69,6 +69,7 @@ extends Node
 ## with `--dwarf-eye-only`, only dwarf_eye.gd (122, what a clicked dwarf sees, whatever the level cut; in no other run);
 ## with `--speed-only`, only speed.gd (127, how fast time goes; in no other run);
 ## with `--sounds-only`, only sounds.gd (134, what is heard, the machine silent, and the key of its loudness; in no other run);
+## with `--ambience-only`, only ambience.gd (no shot: the wind and the birds, the machine silent; in no other run);
 ## with `--hours-only`, only hours.gd (126, the day and the night; in no other run);
 ## with `--order-frames-only`, only order_frames.gd (131, the orders' markers drawn in the same order every time; in no other run);
 ## with `--wall-sides-only --world=128`, only wall_sides.gd (132, a cliff dug by the side of its blocks, from the level over them; in no other run);

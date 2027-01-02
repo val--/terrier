@@ -199,6 +199,7 @@ const Daylight := preload("res://daylight.gd")
 const SkyClock := preload("res://sky_clock.gd")
 const SpeedKeys := preload("res://speed_keys.gd")
 const Sounds := preload("res://sounds.gd")
+const Ambience := preload("res://ambience.gd")
 const SoundKey := preload("res://sound_key.gd")
 const Supplies := preload("res://supplies.gd")
 const Journal := preload("res://journal.gd")
@@ -262,6 +263,7 @@ var sky_clock: SkyClock
 var speed_keys: SpeedKeys
 ## What is heard, and the key that sets how loud.
 var sounds: Sounds
+var ambience: Ambience
 var sound_key: SoundKey
 var supplies: Supplies
 ## The map's legend (K; off at the start), where _layout_hud puts it (_build_map_legend).
@@ -638,6 +640,8 @@ func _ready() -> void:
 	items._loaf = Props.item_shapes(Props.LOAF, crust)[0]
 	sounds = Sounds.new(sim)
 	add_child(sounds)
+	ambience = Ambience.new(sounds, crowns)
+	add_child(ambience)
 	add_dwarf_views()
 	dwarf = dwarves[0]
 	_build_wardrobe()
@@ -853,6 +857,7 @@ func _process(delta: float) -> void:
 		crowns._roll_logs(delta)
 		var rebuilt := world.sync_terrain()
 		sounds.follow(rig, camera)
+		ambience.follow(rig.position, camera.size, daylight.held if daylight.held >= 0.0 else sim.hour(), _open_air(), Vector2(_wind_time, wind_strength), real)
 		_work_marks.follow(sim, world, sim.view_level() if _level_cut() else -1)
 		room_view._mark_sites(real)
 		if world.roofs() != _roofs:
@@ -1949,6 +1954,13 @@ func _fit_shadows() -> void:
 func _fit_plants() -> void:
 	if not view_2d:
 		world.fit_plants(rig.camera, get_viewport().get_visible_rect().size.y)
+
+
+## How much of the open air the view has, 0 to 1 (ambience.gd): all of it over the meadow, less with each level under it.
+func _open_air() -> float:
+	if planning.on or modelled():
+		return Ambience.PLANNED
+	return 1.0 if not _level_cut() else clampf(1.0 - (sim.level_zero() - sim.view_level()) / Ambience.DEEP, 0.0, 1.0)
 
 
 ## The wind goes on by `delta` seconds of game time: it holds still while paused.

@@ -363,6 +363,16 @@ carries is set in `sounds.gd` `KINDS`.
 - **The footsteps**: a foot that comes down in the clip, as placed (`feet.rs`, the signal `landed`), on grass, earth or rock (`TerrierSim.trodden`). None on
   a ladder, nor from a dwarf nobody sees, whose feet are not worked out.
 
+The meadow has its own, in `godot/ambience.gd`:
+
+- **The wind**: the open air, louder from high up, and the leaves, as loud as there are trees round the point looked at. Near enough to see a gust go
+  through them, they rise with it: `gust_at` is the same sum as `lean` in `wind.gdshaderinc`, and changes with it.
+- **The birds** (blackbird, robin, great tit, chaffinch, sparrows, a cuckoo in the morning): each sings a few phrases from a tree that stands near
+  there. Many at dawn, few at noon, some in the evening, none at night (`SINGERS`, `BIRDS`). Where the trees are felled there are none.
+
+Under the meadow both go, level by level, duller and softer, until nothing is left four levels down. They keep to the player's time: at 4x no bird hurries.
+The check is `--ambience-only` (`shots/ambience.gd`, no picture, in no other run).
+
 The ear is over the point looked at, as far back as the view is tall: zoomed out, the steps are lost first. A dig out of sight, under the ground or on
 another level, is heard dull, through the rock. The pause holds the sounds. At 2x and 4x the steps are softer, not higher.
 The key after those of the speed (`sound_key.gd`) goes from full to low to off; the choice is kept with those of the view. The shots and the benches

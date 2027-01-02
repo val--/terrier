@@ -1,5 +1,6 @@
 extends Node3D
-## What is heard of the colony: the pickaxes, the trees that fall, the footsteps (docs/interface.md, "Sounds"). A view concern only, as the
+## What is heard of the colony: the pickaxes, the trees that fall, the footsteps (docs/interface.md, "Sounds"). The wind and the
+## birds are ambience.gd's, which sings through here. A view concern only, as the
 ## dig effects: it is told what happened and never touches the simulation. main.gd makes one.
 ##
 ## The player's ear (`follow`) is over the point he looks at, as far as the view is tall: zoomed in, a place is heard from near; zoomed out,
@@ -25,9 +26,15 @@ const KINDS := {
 	"step_grass": {"loud": -15.0, "near": 5.0, "far": 32.0, "pool": "steps"},
 	"step_earth": {"loud": -14.0, "near": 5.0, "far": 32.0, "pool": "steps"},
 	"step_rock": {"loud": -14.0, "near": 5.0, "far": 36.0, "pool": "steps"},
+	"bird_tit": {"loud": -23.0, "near": 12.0, "far": 90.0, "pool": "birds"},
+	"bird_finch": {"loud": -22.0, "near": 12.0, "far": 90.0, "pool": "birds"},
+	"bird_robin": {"loud": -22.0, "near": 12.0, "far": 90.0, "pool": "birds"},
+	"bird_sparrow": {"loud": -23.0, "near": 11.0, "far": 80.0, "pool": "birds"},
+	"bird_blackbird": {"loud": -19.0, "near": 14.0, "far": 100.0, "pool": "birds"},
+	"bird_cuckoo": {"loud": -19.0, "near": 16.0, "far": 130.0, "pool": "birds"},
 }
-## How many of each are heard at once. Past it a stroke or a tree takes the place of the oldest; a step is left out.
-const POOLS := {"work": 12, "trees": 4, "steps": 8}
+## How many of each are heard at once. Past it a stroke or a tree takes the place of the oldest; a step or a bird is left out.
+const POOLS := {"work": 12, "trees": 4, "steps": 8, "birds": 4}
 ## From what the ground is (TerrierSim.trodden; a hit's kind) to the sound's name.
 const GROUNDS := {"Grass": "grass", "Dirt": "earth", "Rock": "rock"}
 ## A stroke on a wall worked smooth is lighter, in dB.
@@ -43,11 +50,13 @@ const EAR_BACK := 0.55
 const VOLUMES: Array[float] = [1.0, 0.4, 0.0]
 const BUS := "Game"
 const MUFFLED := "Muffled"
+## The wind's and the birds', as open as the view is to the sky (ambience.gd).
+const AIR := "Air"
 const MUFFLED_HZ := 700.0
 const MUFFLED_DB := -7.0
 
 ## Told of each sound to play, whether a voice is left for it or not, for the checks (shots/sounds.gd).
-signal played(kind: String, at: Vector3, muffled: bool)
+signal played(kind: String, at: Vector3, bus: String)
 
 ## One of VOLUMES.
 var volume := 1.0
@@ -109,6 +118,10 @@ func _add_buses() -> void:
 	var wall := AudioEffectLowPassFilter.new()
 	wall.cutoff_hz = MUFFLED_HZ
 	AudioServer.add_bus_effect(at + 1, wall)
+	AudioServer.add_bus(at + 2)
+	AudioServer.set_bus_name(at + 2, AIR)
+	AudioServer.set_bus_send(at + 2, BUS)
+	AudioServer.add_bus_effect(at + 2, AudioEffectLowPassFilter.new())
 
 
 func set_volume(to: float) -> void:
@@ -133,24 +146,25 @@ func follow(rig: Node3D, camera: Camera3D) -> void:
 ## A dwarf's stroke (the sim's dig_hit), `seen` or not.
 func strike(hit: Dictionary, seen: bool) -> void:
 	var at := Vector3(hit.target) + Vector3.ONE * 0.5
+	var bus := BUS if seen else MUFFLED
 	if hit.tree:
-		_play("pick_wood", at, not seen)
+		_play("pick_wood", at, bus)
 		return
 	var of := "rock" if hit.kind == "Rock" else "earth"
 	if hit.smoothing:
-		_play("pick_" + of, at, not seen, SMOOTHING)
+		_play("pick_" + of, at, bus, SMOOTHING)
 	else:
-		_play(("break_" if hit.hit >= hit.hits_needed else "pick_") + of, at, not seen)
+		_play(("break_" if hit.hit >= hit.hits_needed else "pick_") + of, at, bus)
 
 
 ## A tree's trunk gives, its foot at `at`.
 func tree_gives(at: Vector3) -> void:
-	_play("tree_crack", at, false)
+	_play("tree_crack", at, BUS)
 
 
 ## Its crown comes down at `at`.
 func tree_lands(at: Vector3) -> void:
-	_play("tree_land", at, false)
+	_play("tree_land", at, BUS)
 
 
 ## A dwarf's foot comes down at `at`.
@@ -159,15 +173,20 @@ func step(at: Vector3) -> void:
 		return  # most of them: the ground there is not even asked
 	var ground: String = GROUNDS.get(String(sim.trodden(at)), "")
 	if not ground.is_empty():
-		_play("step_" + ground, at, false, HURRIED * log(maxf(GameSpeed.going(), 1.0)) / log(2.0))
+		_play("step_" + ground, at, BUS, HURRIED * log(maxf(GameSpeed.going(), 1.0)) / log(2.0))
 
 
-func _play(kind: String, at: Vector3, muffled: bool, louder := 0.0) -> void:
+## A bird of `kind` sings at `at`.
+func sing(kind: String, at: Vector3) -> void:
+	_play(kind, at, AIR)
+
+
+func _play(kind: String, at: Vector3, bus: String, louder := 0.0) -> void:
 	var how: Dictionary = KINDS[kind]
 	var all: Array = _streams[kind]
 	if volume <= 0.0 or all.is_empty() or _ear.global_position.distance_to(at) > how.far:
 		return
-	played.emit(kind, at, muffled)
+	played.emit(kind, at, bus)
 	var voice := _voice(how.pool)
 	if voice == null:
 		return
@@ -176,7 +195,7 @@ func _play(kind: String, at: Vector3, muffled: bool, louder := 0.0) -> void:
 		which = (which + 1) % all.size()
 	_last[kind] = which
 	voice.stream = all[which]
-	voice.bus = MUFFLED if muffled else BUS
+	voice.bus = bus
 	voice.unit_size = how.near
 	voice.max_distance = how.far
 	voice.volume_db = how.loud + louder + _draws.randf_range(-LOUD_VARIES, LOUD_VARIES)
@@ -185,7 +204,7 @@ func _play(kind: String, at: Vector3, muffled: bool, louder := 0.0) -> void:
 	voice.play()
 
 
-## A voice of `pool` with nothing to say, else its oldest, or none for the steps.
+## A voice of `pool` with nothing to say, else its oldest, or none for the steps and the birds.
 func _voice(pool: String) -> AudioStreamPlayer3D:
 	var all: Array = _voices[pool]
 	for i in all.size():
@@ -193,7 +212,7 @@ func _voice(pool: String) -> AudioStreamPlayer3D:
 		if not all[at].playing:
 			_next[pool] = (at + 1) % all.size()
 			return all[at]
-	if pool == "steps":
+	if pool == "steps" or pool == "birds":
 		return null
 	var oldest: AudioStreamPlayer3D = all[_next[pool]]
 	_next[pool] = (_next[pool] + 1) % all.size()

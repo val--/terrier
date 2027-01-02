@@ -25,7 +25,7 @@ What can be played today:
 - **Dwarves**: ten to start with (it runs with 50), each with his name, face and clothes. They pick their tasks by priority and distance and can say why,
   haul to the stockpile, keep out of each other's way on the stairs, get hungry and tired, rest and chat. Follow one, dress him, or look through his eyes.
 - **Time**: day and night, a light for each hour, mist, clouds, falling leaves and fireflies; pause, 1x, 2x and 4x.
-- **Sounds**: pickaxes on rock, earth and wood, trees that fall, footsteps; one key for how loud.
+- **Sounds**: pickaxes on rock, earth and wood, trees that fall, footsteps, wind in the leaves, birds from dawn to dusk; one key for how loud.
 - **Supplies** always in sight: the food in days left, the logs and the stones.
 - **Saving** by itself, every minute and on leaving.
 
@@ -33,13 +33,13 @@ What is missing most: food runs out and nothing makes more, stone has little use
 
 ## Ideas / to come
 
-The [next work](docs/todo.md#next) comes before new rules: give the meadow its sounds, then simplify how dwarves interrupt work for their needs.
+The [next work](docs/todo.md#next) comes before new rules: simplify how dwarves interrupt work for their needs.
 
 The game ideas below are provisional. The longer notes are in [`PISTES.md`](PISTES.md) (in French).
 
 Small, under study:
 
-- [ ] More sounds: wind and birds by day, crickets at night
+- [ ] More sounds: crickets at night
 - [ ] Berries to pick on the bushes, a first way to get food
 - [ ] A game opens on the dwarves at work, not on an empty meadow
 
