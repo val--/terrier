@@ -1234,10 +1234,20 @@ func _most_off() -> float:
 	return deg_to_rad(LEAN_SIDE) if sim.dwarf_chat_partner(index) >= 0 else TAU
 
 
+## The `rails` and the cell those near his feet were last found for.
+var _rails_told := {}
+var _rails_at := Vector3i.MIN
+
+
+## The logs near his feet, for them to step over.
 func _find_rails() -> void:
+	var cell := _cell_of(position)
+	if is_same(rails, _rails_told) and cell == _rails_at:
+		return
+	_rails_told = rails
+	_rails_at = cell
 	var near := PackedVector2Array()
 	if not rails.is_empty():
-		var cell := _cell_of(position)
 		for x in [-1, 0, 1]:
 			for z in [-1, 0, 1]:
 				for rail: Array in rails.get(cell + Vector3i(x, 0, z), []):
