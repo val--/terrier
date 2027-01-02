@@ -23,6 +23,7 @@ extends Node
 ## user never sees them), puts them on, checks and shoots them, then takes them out again. The
 ## regions test does the same with a male_v3 shell from TEST_REGIONS that covers the torso.
 
+const Joined := preload("res://creator/joined.gd")
 const Stage := preload("res://creator/stage.gd")
 ## The area between the two side panels at 1280x720, where the dwarf is.
 const FREE := Rect2i(340, 40, 600, 640)
@@ -88,6 +89,7 @@ func run() -> void:
 	print("creator shots: %d base(s); pieces per slot: %s" % [cat.bases.size(),
 		JSON.stringify(cat.slot_ids.map(func(s): return "%s %d" % [s, cat.parts[s].size()]))])
 	_check_rules()
+	_check_joined()
 
 	# 0. The UI as the creator opens, still playing; then what it opened on.
 	for i in 8:
@@ -252,6 +254,28 @@ func _finish() -> void:
 		for f in _failures:
 			printerr("creator shots: FAIL ", f)
 		get_tree().quit(1)
+
+
+## Each outfit is drawn as one surface (joined.gd), with all the triangles and the colours of those it is made of.
+func _check_joined() -> void:
+	for p: Dictionary in creator.catalogue.parts.outfit:
+		var scene: Node = load(p.model).instantiate()
+		for mi: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+			var corners := 0
+			for i in mi.mesh.get_surface_count():
+				corners += mi.mesh.surface_get_array_index_len(i)
+			var joined := Joined.of(mi)
+			if joined == null or joined.get_surface_count() != 1:
+				_fail("%s: its surfaces are not joined" % p.id)
+				continue
+			if joined.surface_get_array_index_len(0) != corners:
+				_fail("%s: %d corners joined of %d" % [p.id, joined.surface_get_array_index_len(0), corners])
+			var said := {}
+			for at in (joined.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV] as PackedVector2Array):
+				said[roundi(at.x)] = true
+			if said.size() != mi.mesh.get_surface_count():
+				_fail("%s: %d parts told apart of %d" % [p.id, said.size(), mi.mesh.get_surface_count()])
+		scene.free()
 
 
 ## Skinned binding test: shells cut from the legacy dwarf's own mesh (test-only, not in the

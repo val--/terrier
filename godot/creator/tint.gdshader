@@ -43,6 +43,13 @@ uniform sampler2D region_map : filter_nearest, hint_default_black;
 uniform vec3 region_pick = vec3(1.0, 0.0, 0.0);
 // Bit `id` set: region `id` is not drawn.
 uniform int hidden_regions = 0;
+// A piece of plain-coloured surfaces joined (joined.gd): `albedo_color`, `colour_r`, and whether it takes that and its roughness, of each,
+// UV.x saying which.
+const int PARTS = 16;
+uniform bool parts = false;
+uniform vec4 part_color[PARTS] : source_color;
+uniform vec4 part_colour[PARTS] : source_color;
+uniform vec2 part_look[PARTS];
 
 // Where the highlight roll-off starts: the value of the target's brightest channel, scaled.
 const float HIGHLIGHT_KNEE = 0.58;  // of the top
@@ -95,13 +102,20 @@ void fragment() {
 	if (dot(NORMAL, VIEW) < AWAY) {
 		NORMAL = reflect(NORMAL, VIEW);
 	}
-	vec3 c = texture(albedo_tex, UV).rgb * albedo_color.rgb;
-	vec3 m = use_mask ? texture(zone_mask, UV).rgb : vec3(1.0, 0.0, 0.0);
-	m *= zone_on;
-	c = recolour(c, ref_r, colour_r, m.r, skin.r);
-	c = recolour(c, ref_g, colour_g, m.g, skin.g);
-	c = recolour(c, ref_b, colour_b, m.b, skin.b);
-	ALBEDO = c;
-	ROUGHNESS = roughness;
 	METALLIC = 0.0;
+	if (parts) {
+		int part = clamp(int(round(UV.x)), 0, PARTS - 1);
+		vec3 plain = part_color[part].rgb;
+		ALBEDO = recolour(plain, plain, part_colour[part].rgb, part_look[part].x, 0.0);
+		ROUGHNESS = part_look[part].y;
+	} else {
+		vec3 c = texture(albedo_tex, UV).rgb * albedo_color.rgb;
+		vec3 m = use_mask ? texture(zone_mask, UV).rgb : vec3(1.0, 0.0, 0.0);
+		m *= zone_on;
+		c = recolour(c, ref_r, colour_r, m.r, skin.r);
+		c = recolour(c, ref_g, colour_g, m.g, skin.g);
+		c = recolour(c, ref_b, colour_b, m.b, skin.b);
+		ALBEDO = c;
+		ROUGHNESS = roughness;
+	}
 }

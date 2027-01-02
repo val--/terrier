@@ -69,6 +69,11 @@ Then his feet went from a script to Rust (`feet.rs`), each pose the same as the 
 with the skeletons), the same to 0.0001 over 54,000 faces, still for who is out of sight, and his body moved only when it changes: 12.8 ms
 a frame against 14.1 (the machine quicker that day, both measured in turn).
 
+On 2 Jan 2027, parts of the dwarves switched off every 30 frames within one run: what the 30 wear cost 1.0 ms a frame in clothes alone, drawn as
+eight surfaces in every pass; joined in one (`creator/joined.gd`), 0.3. Their feet cost 1.1 ms, 0.7 once the ground is asked for in one
+borrow of the world, once per foot, and the hips left alone on flat ground. The logs near a dwarf are looked for when he changes cell. In all 13.5 ms a
+frame against 14.9 (3 runs of each, in turn). What is left is spread out over the other pieces, the bones and the scripts.
+
 CPU cost from the timing tests (14 Dec 2026, release build, seed-42 world, one run each with the
 machine's load average at 3 to 4.5 on 14 cores; the commands are under ["Build and test"](../README.md#build-and-test), one
 case at a time with `<case> -- --ignored --nocapture --exact`):

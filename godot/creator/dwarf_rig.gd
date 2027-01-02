@@ -16,6 +16,7 @@ extends Node3D
 
 const TINT := preload("res://creator/tint.gdshader")
 const FaceLayer := preload("res://creator/face_layer.gd")
+const Joined := preload("res://creator/joined.gd")
 const Catalogue := preload("res://creator/catalogue.gd")
 ## Model units (Tripo's GLB is about 1 unit tall): rest joints of a skinned piece's skeleton must
 ## be this close to the base's.
@@ -297,11 +298,25 @@ func set_colour(owner: String, zone: String, c: Variant) -> void:
 	for entry in _zones.get(owner, {}).get(zone, []):
 		var m: ShaderMaterial = entry[0]
 		var ch: String = entry[1]
+		if entry.size() > 2:
+			_set_part_colour(m, entry[2], c)
+			continue
 		var on: Vector3 = m.get_shader_parameter("zone_on")
 		on[CHANNEL_INDEX[ch]] = 0.0 if c == null else 1.0
 		m.set_shader_parameter("zone_on", on)
 		if c != null:
 			m.set_shader_parameter("colour_" + ch, c)
+
+
+## The same of part `part` of a joined piece (`_tint_joined`).
+func _set_part_colour(m: ShaderMaterial, part: int, c: Variant) -> void:
+	var look: PackedVector2Array = m.get_shader_parameter("part_look")
+	look[part].x = 0.0 if c == null else 1.0
+	m.set_shader_parameter("part_look", look)
+	if c != null:
+		var colours: PackedColorArray = m.get_shader_parameter("part_colour")
+		colours[part] = c
+		m.set_shader_parameter("part_colour", colours)
 
 
 func _add_rigid(p: Dictionary) -> Array:
@@ -382,6 +397,10 @@ func _tint_piece(p: Dictionary, root: Node) -> void:
 	var used := {}
 	var materials := []
 	for mi: MeshInstance3D in meshes:
+		var joined: ArrayMesh = Joined.of(mi) if mask == null and p.get("regions", {}).is_empty() else null
+		if joined != null:
+			_tint_joined(p, mi, joined, used)
+			continue
 		for i in mi.get_surface_override_material_count():
 			var zones: Array = p.colours
 			if mask == null:
@@ -404,6 +423,30 @@ func _tint_piece(p: Dictionary, root: Node) -> void:
 	for z in p.colours:
 		if not used.has(z.id):
 			_error("%s: colour zone %s matches no surface (material %s)" % [p.path, z.id, z.material])
+
+
+## Gives `mi` its mesh `joined` (joined.gd) and one tint material for all its parts; `used` gets the zones they take.
+func _tint_joined(p: Dictionary, mi: MeshInstance3D, joined: ArrayMesh, used: Dictionary) -> void:
+	var m := ShaderMaterial.new()
+	m.shader = TINT
+	var plain := PackedColorArray()
+	var look := PackedVector2Array()
+	plain.resize(Joined.MOST)
+	look.resize(Joined.MOST)
+	for i in mi.mesh.get_surface_count():
+		var src: BaseMaterial3D = mi.get_active_material(i)
+		plain[i] = src.albedo_color
+		look[i] = Vector2(0.0, src.roughness)
+		for z in p.colours:
+			if z.material == "" or z.material == src.resource_name:
+				used[z.id] = true
+				_zones[p.slot].get_or_add(z.id, []).append([m, "r", i])
+	m.set_shader_parameter("parts", true)
+	m.set_shader_parameter("part_color", plain)
+	m.set_shader_parameter("part_colour", plain.duplicate())
+	m.set_shader_parameter("part_look", look)
+	mi.mesh = joined
+	mi.set_surface_override_material(0, m)
 
 
 ## Replaces surface `i` of `mi` with a tint material for `zones` (with a mask: by channel; without,
