@@ -118,7 +118,8 @@ const BLOCK_SHADER := preload("res://dig_block.gdshader")
 const DwarfView := preload("res://dwarf_view.gd")
 
 
-class Particle:
+## A chip being made; `Debris` flies them (crates/gd/src/debris.rs).
+class Chip:
 	var pos: Vector3
 	var vel: Vector3
 	var axis: Vector3
@@ -129,8 +130,7 @@ class Particle:
 	var life: float
 	var color: Color
 	var floor_y: float
-	var alpha := 1.0
-	var least := CHIP_SIZE.x  # the smallest of its kind: `_screen_floor`
+	var least := CHIP_SIZE.x  # the smallest of its kind: `_at_least`
 
 
 ## Set by main.gd before this node enters the tree.
@@ -156,8 +156,8 @@ var _block_dug := false  # the overlay shows cracks on _block (it is being dug)
 var _damage := 0.0
 var _shown_damage := 0.0  # it catches up: a bite opens
 var _flash_t := INF
-var _chips: Array[Particle] = []
-var _dust: Array[Particle] = []
+## The chips and the dust in the air.
+var debris := Debris.new()
 var _chip_mesh: MultiMeshInstance3D
 var _dust_mesh: MultiMeshInstance3D
 var _overlay: MeshInstance3D
@@ -327,12 +327,12 @@ func on_impact(e: Dictionary) -> void:
 		if side == Vector3.ZERO:  # struck from above
 			side = Vector3.RIGHT
 		for out in [side, -side]:
-			_spawn_chips(face, out, WOOD_CHIP, e.color, count / 2, size_scale)
+			_throw(_chips_off(face, out, WOOD_CHIP, e.color, count / 2, size_scale))
 	else:
 		if target.y > sim.dwarf_cell(dwarf.index).y:
 			_spawn_grit(target, n, e.color, broke)
 		if not _over_cut(target):
-			_spawn_chips(face, n, e.color, e.top_color, count, size_scale)
+			_throw(_chips_off(face, n, e.color, e.top_color, count, size_scale))
 		if not smoothing and not _over_cut(target):
 			_spawn_chunks(face, n, e.color, CHUNKS_BREAK if broke else CHUNKS_HIT)
 	if target != _block:
@@ -370,8 +370,7 @@ func _process(delta: float) -> void:
 	if _block_dug and sim.dwarf_activity(dwarf.index) != "digging":
 		_block_dug = false
 	_shown_damage = move_toward(_shown_damage, _damage, visual / BITE_TIME * maxf(_damage - _shown_damage, 0.05))
-	_step_chips(visual)
-	_step_dust(visual)
+	debris.step(visual, CHIP_GRAVITY, CHIP_BOUNCE, _at_least(CHIP_MIN_PX))
 	_draw_all()
 
 
@@ -399,15 +398,16 @@ func _shake_envelope() -> float:
 	return pow(1.0 - _shake_t / _shake_time, 2.0)
 
 
-func _spawn_chips(face: Vector3, n: Vector3, side_color: Color, top_color: Color, count: int,
-		size_scale: float) -> void:
+func _chips_off(face: Vector3, n: Vector3, side_color: Color, top_color: Color, count: int,
+		size_scale: float) -> Array[Chip]:
+	var chips: Array[Chip] = []
 	var u := n.cross(Vector3.UP).normalized() if absf(n.y) < 0.99 else Vector3.RIGHT
 	var v := n.cross(u)
 	# Twice: the rock's own grey is bluer than the stones it leaves, and stood out by a lamp.
 	var light := world.figure_fade_at(face + n * 0.3).linear_to_srgb()
 	light *= light
 	for i in count:
-		var p := Particle.new()
+		var p := Chip.new()
 		p.pos = face + n * 0.06 + u * randf_range(-CHIP_SPREAD, CHIP_SPREAD) \
 			+ v * randf_range(-CHIP_SPREAD, CHIP_SPREAD)
 		p.vel = n * randf_range(CHIP_OUT_SPEED.x, CHIP_OUT_SPEED.y) \
@@ -423,7 +423,13 @@ func _spawn_chips(face: Vector3, n: Vector3, side_color: Color, top_color: Color
 		p.color = side_color.lerp(top_color, randf()) * randf_range(0.85, 1.1) * light
 		p.color.a = 1.0
 		p.floor_y = dwarf.position.y  # the ground the dwarf stands on
-		_add(_chips, p, MAX_CHIPS)
+		chips.append(p)
+	return chips
+
+
+func _throw(chips: Array[Chip]) -> void:
+	for p in chips:
+		debris.add_chip(p.pos, p.vel, p.axis, PackedFloat64Array([p.spin, p.angle, p.size, p.least, p.age, p.life, p.floor_y]), p.color, MAX_CHIPS)
 
 
 ## Whether the level cut takes `block` away.
@@ -439,8 +445,9 @@ func _spawn_grit(target: Vector3i, n: Vector3, color: Color, broke: bool) -> voi
 		from.y = maxf(minf(from.y, world.cut_height()), dwarf.position.y + DwarfView.HEIGHT)
 	var light := world.figure_fade_at(Vector3(dwarf.position.x, dwarf.real_y + 0.1, dwarf.position.z)).linear_to_srgb()
 	var pale := color.lerp(Color.WHITE, GRIT_PALE) * light
+	var grit: Array[Chip] = []
 	for i in GRIT_BREAK if broke else GRIT_HIT:
-		var p := Particle.new()
+		var p := Chip.new()
 		p.pos = from + Vector3(randf_range(-GRIT_SPREAD, GRIT_SPREAD), randf_range(-0.05, 0.0), randf_range(-GRIT_SPREAD, GRIT_SPREAD))
 		p.vel = Vector3(randf_range(-0.35, 0.35), randf_range(-0.4, 0.0), randf_range(-0.35, 0.35))
 		p.axis = Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized()
@@ -453,26 +460,23 @@ func _spawn_grit(target: Vector3i, n: Vector3, color: Color, broke: bool) -> voi
 		p.color = pale * randf_range(0.8, 1.1)
 		p.color.a = 1.0
 		p.floor_y = dwarf.position.y
-		_add(_chips, p, MAX_CHIPS)
+		grit.append(p)
+	_throw(grit)
 	for i in VEIL_PUFFS * (2 if broke else 1):
-		var p := Particle.new()
-		p.pos = from + Vector3(randf_range(-0.2, 0.2), -0.1 - 0.12 * i, randf_range(-0.2, 0.2))
-		p.vel = Vector3.DOWN * VEIL_FALL
-		p.life = DUST_LIFE * randf_range(0.9, 1.3)
-		p.color = color.lerp(Color.WHITE, DUST_WHITEN) * light
-		p.alpha = VEIL_ALPHA
-		_add(_dust, p, MAX_DUST)
+		var at := from + Vector3(randf_range(-0.2, 0.2), -0.1 - 0.12 * i, randf_range(-0.2, 0.2))
+		debris.add_puff(at, Vector3.DOWN * VEIL_FALL, DUST_LIFE * randf_range(0.9, 1.3),
+			Color(color.lerp(Color.WHITE, DUST_WHITEN) * light, VEIL_ALPHA), MAX_DUST)
 
 
 ## Pieces of rock, big ones, that come off the struck face and fall before it.
 func _spawn_chunks(face: Vector3, n: Vector3, color: Color, count: int) -> void:
-	var from := _chips.size()
-	_spawn_chips(face, n, color, color, count, 1.0)
-	for p in _chips.slice(maxi(mini(from, MAX_CHIPS - count), 0)):
+	var chunks := _chips_off(face, n, color, color, count, 1.0)
+	for p in chunks:
 		p.size = randf_range(CHUNK_SIZE.x, CHUNK_SIZE.y)
 		p.vel = p.vel * Vector3(0.55, 0.5, 0.55)
 		p.spin *= 0.5
 		p.life += 0.35
+	_throw(chunks)
 
 
 ## A felled tree's crown hits the ground at `at`: dust in its leaves' colour (`color`), faded.
@@ -483,72 +487,24 @@ func thud(at: Vector3, color: Color) -> void:
 func _spawn_dust(centre: Vector3, color: Color) -> void:
 	var tint := color.lerp(Color.WHITE, DUST_WHITEN) * world.figure_fade_at(centre).linear_to_srgb()
 	for i in DUST_PUFFS:
-		var p := Particle.new()
 		var out := Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
-		p.pos = centre + out * 0.35 + Vector3.UP * randf_range(-0.3, 0.1)
-		p.vel = out * 0.4 + Vector3.UP * DUST_RISE
-		p.life = DUST_LIFE * randf_range(0.8, 1.2)
-		p.color = tint
-		_add(_dust, p, MAX_DUST)
+		var at := centre + out * 0.35 + Vector3.UP * randf_range(-0.3, 0.1)
+		debris.add_puff(at, out * 0.4 + Vector3.UP * DUST_RISE, DUST_LIFE * randf_range(0.8, 1.2), Color(tint, 1.0), MAX_DUST)
 
 
-func _add(pool: Array[Particle], p: Particle, cap: int) -> void:
-	if pool.size() >= cap:
-		pool.remove_at(0)
-	pool.append(p)
-
-
-## How much bigger than their own size particles are drawn so that one `min_size` metres big shows
-## at least `min_px` px of a 720 px view at the current zoom.
-func _screen_floor(min_size: float, min_px: float) -> float:
-	return maxf(1.0, min_px * camera.size / 720.0 / min_size)
-
-
-func _step_chips(dt: float) -> void:
-	if dt <= 0.0:
-		return
-	var i := 0
-	while i < _chips.size():
-		var p := _chips[i]
-		p.age += dt
-		if p.age >= p.life:
-			_chips.remove_at(i)
-			continue
-		if p.age < 0.0:
-			i += 1
-			continue
-		p.vel.y -= CHIP_GRAVITY * dt
-		p.pos += p.vel * dt
-		var bottom := p.floor_y + p.size * _screen_floor(p.least, CHIP_MIN_PX) * 0.5
-		if p.pos.y < bottom and p.vel.y < 0.0:
-			p.pos.y = bottom
-			p.vel = Vector3(p.vel.x * 0.5, -p.vel.y * CHIP_BOUNCE, p.vel.z * 0.5)
-			p.spin *= 0.5
-		p.angle += p.spin * dt
-		i += 1
-
-
-func _step_dust(dt: float) -> void:
-	if dt <= 0.0:
-		return
-	var i := 0
-	while i < _dust.size():
-		var p := _dust[i]
-		p.age += dt
-		if p.age >= p.life:
-			_dust.remove_at(i)
-			continue
-		p.pos += p.vel * dt
-		p.vel *= exp(-3.0 * dt)
-		i += 1
+## How big, in metres, what is to show at least `min_px` px of a 720 px tall view is at the current zoom: smaller chips and puffs are drawn
+## bigger, all by what the smallest of their kind needs (Debris).
+func _at_least(min_px: float) -> float:
+	return min_px * camera.size / 720.0
 
 
 ## Pushes the current state to the nodes and the dwarf.
 func _draw_all() -> void:
-	# With the level cut, what a dig above it throws is cut away with its block, but for what comes down where he is shown.
-	visible = not _over_cut(_block) or sim.dwarf_cell(dwarf.index).y <= sim.view_level()
-	_draw_chips()
-	_draw_dust()
+	# Most of a crowd has nothing in the air and no block under its pick.
+	if debris.chips() > 0 or debris.puffs() > 0 or _block_dug:
+		# With the level cut, what a dig above it throws is cut away with its block, but for what comes down where he is shown.
+		visible = not _over_cut(_block) or sim.dwarf_cell(dwarf.index).y <= sim.view_level()
+	_draw_debris()
 	_draw_block()
 	_draw_dwarf()
 	if shakes_camera:
@@ -556,29 +512,13 @@ func _draw_all() -> void:
 	_draw_map_flash()
 
 
-func _draw_chips() -> void:
-	var mm := _chip_mesh.multimesh
-	mm.visible_instance_count = _chips.size()
-	_chip_mesh.visible = not _chips.is_empty()
-	for i in _chips.size():
-		var p := _chips[i]
-		var grow := _screen_floor(p.least, CHIP_MIN_PX)
-		var s := p.size * grow * clampf((p.life - p.age) / CHIP_SHRINK, 0.0, 1.0) if p.age >= 0.0 else 0.0
-		mm.set_instance_transform(i, Transform3D(Basis(p.axis, p.angle).scaled(Vector3.ONE * s), p.pos))
-		mm.set_instance_color(i, p.color)
-
-
-func _draw_dust() -> void:
-	var mm := _dust_mesh.multimesh
-	mm.visible_instance_count = _dust.size()
-	_dust_mesh.visible = not _dust.is_empty()
-	var grow := _screen_floor(DUST_SIZE.x, DUST_MIN_PX)
-	for i in _dust.size():
-		var p := _dust[i]
-		var k := p.age / p.life
-		var s := lerpf(DUST_SIZE.x, DUST_SIZE.y, 1.0 - pow(1.0 - k, 2.0)) * grow
-		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * s), p.pos))
-		mm.set_instance_color(i, Color(p.color, DUST_ALPHA * p.alpha * pow(1.0 - k, 1.5)))
+func _draw_debris() -> void:
+	_chip_mesh.visible = debris.chips() > 0
+	if _chip_mesh.visible:
+		debris.draw_chips(_chip_mesh.multimesh, _at_least(CHIP_MIN_PX), CHIP_SHRINK)
+	_dust_mesh.visible = debris.puffs() > 0
+	if _dust_mesh.visible:
+		debris.draw_puffs(_dust_mesh.multimesh, _at_least(DUST_MIN_PX), DUST_SIZE, DUST_ALPHA)
 
 
 func _draw_block() -> void:
@@ -612,7 +552,9 @@ func _draw_dwarf() -> void:
 		# Rises while the pick goes up and is cocked, drops to nothing over the strike.
 		sy += WINDUP_STRETCH * (1.0 - smoothstep(0.12, 0.35, before)) * smoothstep(0.0, 0.08, before)
 	var wide := 1.0 / sqrt(sy)  # keeps the volume
-	dwarf.body.scale = Vector3(wide, sy, wide)
+	var shape := Vector3(wide, sy, wide)
+	if dwarf.body.scale != shape:  # all he wears moves with it
+		dwarf.body.scale = shape
 
 
 func _draw_shake() -> void:

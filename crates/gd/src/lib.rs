@@ -10,6 +10,7 @@ mod bridge;
 mod buried;
 mod cut_style;
 mod daylight;
+mod debris;
 mod dig_check;
 mod eyes;
 mod face;

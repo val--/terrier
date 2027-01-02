@@ -181,7 +181,7 @@ func _felling() -> bool:
 	main.rig.set_zoom(CLOSE)
 	if not await _just_hit(30.0):
 		return kit.fail("felling shots: the dwarf hit no tree in 30 s")
-	var chips: int = main.feel._chips.size()
+	var chips: int = main.feel.debris.chips()
 	print("felling_caught dwarf_cell=%s chips=%d why='%s'" % [main.sim.dwarf_cell(0), chips,
 		main.sim.who_on(main.sim.dwarf_cell(0) - Vector3i(0, 1, 0))])
 	if chips == 0:

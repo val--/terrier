@@ -178,9 +178,9 @@ func _check_feel_settled(rig_at: Vector3) -> bool:
 	var cam: Camera3D = main.camera
 	print("shots: after the effects, camera offset (%.4f, %.4f), rig moved %.4f, %d chips and %d puffs alive" % [
 		cam.h_offset, cam.v_offset, main.rig.position.distance_to(rig_at),
-		main.feel._chips.size(), main.feel._dust.size()])
+		main.feel.debris.chips(), main.feel.debris.puffs()])
 	if cam.h_offset != 0.0 or cam.v_offset != 0.0 or not main.rig.position.is_equal_approx(rig_at):
 		return kit.fail("feel shots: the camera did not come back after the shake")
-	if not main.feel._chips.is_empty() or not main.feel._dust.is_empty():
+	if main.feel.debris.chips() > 0 or main.feel.debris.puffs() > 0:
 		return kit.fail("feel shots: debris still alive a second after the last hit")
 	return true
