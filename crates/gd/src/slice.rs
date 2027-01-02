@@ -800,6 +800,27 @@ pub fn pointed_column(
     Some((at.x, at.z))
 }
 
+/// The block whose side a ray of the 3D view cut at `cut` meets, on the shown level or any under it in sight: what the dig tool takes, which
+/// has nothing to do with the floor at its foot (`pointed_column`). `None` on a top, a ramp, and where the colony does not know the open
+/// space before it.
+pub fn pointed_side(
+    world: &World,
+    known: &Known,
+    cut: Cut,
+    origin: [f32; 3],
+    dir: [f32; 3],
+) -> Option<Pos> {
+    if let Some((x, z)) = column_at_height(world, cut.top(), origin, dir) {
+        let p = Pos::new(x, cut.level, z);
+        if world.is_air(p) && !known.contains(p) {
+            return None; // it looks like rock, by its top
+        }
+    }
+    let hit = cut.raycast(world, origin, dir)?;
+    let before = hit.block.offset(hit.normal.x, 0, hit.normal.z);
+    (hit.normal.y == 0 && world.is_full(hit.block) && known.contains(before)).then_some(hit.block)
+}
+
 /// The hole in the floor of the level a ray of the 3D view cut there goes in by, for the fill tool: where it crosses the floor, not
 /// what it meets down there, a cell or more further. `None` where it meets something before, or the floor is whole.
 pub fn pointed_hole(
@@ -1370,6 +1391,31 @@ mod tests {
             Some((2, 7)),
             "the world's edge"
         );
+    }
+
+    #[test]
+    fn a_3d_ray_points_at_the_side_of_any_block_in_sight() {
+        // A cliff three high at z = 2, seen from the level of its top and from those under.
+        let blocks: Vec<_> = (0..8)
+            .flat_map(|x| (1..4).map(move |y| (x, y, 2)))
+            .collect();
+        let w = world(&blocks);
+        let known = Known::all(w.size());
+        let side = |known: &Known, level: i32, at: [f32; 3]| {
+            let (o, d) = ray(at);
+            pointed_side(&w, known, Cut { level, low: false }, o, d)
+        };
+        for level in 1..4 {
+            for y in 1..=level {
+                let at = [2.5, y as f32 + 0.5, 3.0];
+                let seen = side(&known, level, at);
+                assert_eq!(seen, Some(Pos::new(2, y, 2)), "{y} from level {level}");
+            }
+            let top = [2.5, level as f32 + 0.999, 2.5];
+            assert_eq!(side(&known, level, top), None, "its cut top");
+            assert_eq!(side(&known, level, [2.5, 1.0, 5.5]), None, "a floor");
+        }
+        assert_eq!(side(&Known::new(w.size()), 2, [2.5, 1.5, 3.0]), None);
     }
 
     #[test]

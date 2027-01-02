@@ -112,9 +112,14 @@ cell of the shown level (`TerrierView.pick_level`), and hover, click, drag, R, t
 PgDn / PgUp and the refusals are the map's own code on that cell (`pick_cell` in `lib.rs`).
 
 - What the pointer gives (`slice::pointed_column`): a wall by its cut top; a floor or a ramp by
-  itself; the side of a wall by the open cell at its foot, never the wall. Seen tilted, the near
+  itself; the side of a wall by the open cell at its foot. Seen tilted, the near
   wall hides the floor of a one-cell corridor and the far wall's side fills its opening: pointing
   there gives the corridor. Open space the colony does not know gives the rock it looks like.
+- **Dig takes the block whose side is pointed at**, on the shown level or any under it in sight (`slice::pointed_side`,
+  `TerrierView.picked_wall`): a hill's foot is dug from the level over it. Its order is given on its own level, and the view goes there,
+  as in a tall room. A drag begun on a side goes on along that wall, on its levels. Before, a side gave the floor at its
+  foot, which Dig refuses: only the top of a block could be taken, on its own level. Cancel takes a side the same way when its block has an
+  order, and leaves the view where it is. Shots 132: `--wall-sides-only --world=128` (`shots/wall_sides.gd`).
 - The hover is a box over the whole block, its edges seen through the ground (`main.gd` `_aim_box`), a flat tile on a floor, and with the room
   tool all of a room already dug; a tag by the pointer names it and its level (`_tell_aim`).
 - Four angles, C going from one to the next (`camera_rig.gd` `ANGLES`): 35° over the ground, 45° (the default, `main.gd` `START_ANGLE`), 60°, and from above. From above

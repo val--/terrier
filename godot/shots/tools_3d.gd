@@ -653,15 +653,44 @@ func _low_walls(on: bool) -> bool:
 
 
 ## The pointer over the opening of the corridor (its cells), under the cut, finds its cells, never a
-## wall, and each of them somewhere; its floor is in sight as much as the angle allows.
+## wall, and each of them somewhere; its floor is in sight as much as the angle allows. With the dig tool, which takes the
+## side of a wall (`TerrierView.picked_wall`), it may find instead a block beside the corridor, that can be dug.
 func _corridor(corridor: Array) -> bool:
+	var tool: int = main.sim.tool()
+	main.set_tool(main.tool_index("dig"))
+	for c: Vector2i in corridor:
+		for i in 25:
+			var got: Dictionary = main.pick_at(_over_opening(c, i))
+			if not got.get("wall", false):
+				if got.get("depth") != 1 and not got.get("ladder", false):
+					return kit.fail("3D tools: Dig over corridor cell %s points at %s" % [c, got])
+				continue
+			var beside := false
+			for way: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+				var open: Dictionary = main.slice.pick((Vector2(got.cell + way) + Vector2(0.5, 0.5)) * main.slice.cell_size())
+				beside = beside or open.get("depth") == 1 or open.get("ladder", false)
+			if not beside or got.block.y != main.sim.view_level() or not got.dig_error.is_empty():
+				return kit.fail("3D tools: Dig over corridor cell %s points at the wall %s" % [c, got])
+	main.set_tool(main.tool_index("dig_down"))
+	var good := _corridor_floor(corridor)
+	main.set_tool(tool)
+	return good and await _corridor_shot()
+
+
+## The `i`th of 25 points over the cell `c` of the corridor, at the height of its opening, on the screen.
+func _over_opening(c: Vector2i, i: int) -> Vector2:
+	var within := Vector3(0.1 + 0.2 * (i % 5), 0.0, 0.1 + 0.2 * floorf(i / 5.0))
+	return main.camera.unproject_position(
+		Vector3(c.x, main.sim.view_level() + (0.3 if main.world.low_walls() else 0.999), c.y) + within)
+
+
+func _corridor_floor(corridor: Array) -> bool:
 	var found := {}
 	var floor_seen := 0
 	for c: Vector2i in corridor:
 		for i in 25:
 			var within := Vector3(0.1 + 0.2 * (i % 5), 0.0, 0.1 + 0.2 * floorf(i / 5.0))
-			var got: Dictionary = main.pick_at(main.camera.unproject_position(
-				Vector3(c.x, main.sim.view_level() + (0.3 if main.world.low_walls() else 0.999), c.y) + within))
+			var got: Dictionary = main.pick_at(_over_opening(c, i))
 			if got.get("depth") != 1 and not got.get("ladder", false):  # the ladder in it is seen from its side
 				return kit.fail("3D tools: the opening over corridor cell %s points at %s" % [c, got])
 			found[got.cell] = true
@@ -678,6 +707,12 @@ func _corridor(corridor: Array) -> bool:
 	var low: bool = main.world.low_walls()
 	if share < ({35: 0.6, 45: 0.65, 60: 0.75, 90: 1.0} if low else {35: 0.0, 45: 0.15, 60: 0.5, 90: 1.0})[angle]:
 		return kit.fail("3D tools: at %d degrees only %.0f %% of the corridor's floor is in sight" % [angle, 100.0 * share])
+	return true
+
+
+func _corridor_shot() -> bool:
+	var low: bool = main.world.low_walls()
+	var angle: int = int(-main.rig.angle)
 	kit.settle_effects()
 	kit.hover(Vector2(24, 20))
 	await kit.frames(3)

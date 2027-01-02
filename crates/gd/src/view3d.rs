@@ -1550,7 +1550,8 @@ impl TerrierView {
 }
 
 impl TerrierView {
-    /// Digging or cancelling, the block of a tall room's wall the ray points at, on any of its levels: as `pick_level`, `wall` true.
+    /// Digging or cancelling, the block of a wall the ray points at by its side, on any level in sight, a tall room's over the shown level too:
+    /// as `pick_level`, `wall` true. Cancelling, one with an order on it: else the floor at its foot, whose own may be out of sight in a corridor.
     fn picked_wall(
         &mut self,
         tall: &tall::Tall,
@@ -1563,7 +1564,12 @@ impl TerrierView {
             return None;
         }
         let (o, d) = (origin.to_array(), direction.normalized().to_array());
-        let block = tall.pointed_wall(bridge.sim().world(), cut, o, d)?;
+        let sim = bridge.sim();
+        let side = || {
+            slice::pointed_side(sim.world(), sim.known(), cut, o, d)
+                .filter(|&p| bridge.digs() || sim.designated_blocks().any(|at| at == p))
+        };
+        let block = (tall.pointed_wall(sim.world(), cut, o, d)).or_else(side)?;
         let cell = Vector2i::new(block.x, block.z);
         // Under the shown level it is a wall still, not a floor: told as from its own level.
         let shown = bridge.view_level();

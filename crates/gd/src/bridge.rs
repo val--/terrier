@@ -2330,6 +2330,11 @@ impl TerrierSim {
         matches!(self.tool, Tool::Stairs | Tool::Ladder)
     }
 
+    /// Whether the current tool is the dig tool.
+    pub fn digs(&self) -> bool {
+        self.tool == Tool::Dig
+    }
+
     /// Whether the tool takes any block of a tall room's wall, whatever its level: it digs walls, or cancels orders on them.
     pub fn takes_walls(&self) -> bool {
         matches!(self.tool, Tool::Dig | Tool::Cancel)

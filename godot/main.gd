@@ -2405,7 +2405,7 @@ func _order_hovered() -> void:
 		return
 	var tool: Dictionary = _tools[sim.tool()]
 	var wrong: bool = hover.get("wrong_tool", false)  # Dig on a floor, Dig down on a wall
-	var on: int = hover.block.y if _digs_wall(hover) else sim.view_level()
+	var on := _wall_level(hover, hover.block)
 	var error: String = hover.dig_error if wrong \
 			else _as_from(on, func(): return sim.order(hover.order_block, hover.get("order_rise", Vector3i.ZERO)))
 	if error.is_empty():
@@ -2418,9 +2418,13 @@ func _order_hovered() -> void:
 			_tell_blocked(sim.check_area(hover.block, hover.block).get("blocked", []))
 
 
-## Whether `picked` (pick_at) is a block of a tall room's wall the Dig tool takes, on any of its levels.
-func _digs_wall(picked: Dictionary) -> bool:
-	return picked.get("wall", false) and _tool_is("dig")
+## The level what is done from `picked` (pick_at) to `to` is asked on: the shown one, but for a wall taken by its side. A dig there is its own
+## level's; an order is cancelled there as the map shows it on its own, when that is under the shown one.
+func _wall_level(picked: Dictionary, to: Vector3i) -> int:
+	if not picked.get("wall", false):
+		return sim.view_level()
+	var low := mini(picked.block.y, to.y)
+	return low if _tool_is("dig") else mini(low, sim.view_level())
 
 
 ## What `act` gives with the map's level at `level` for that time, nothing drawn of it.
@@ -2501,7 +2505,7 @@ func end_drag(screen_pos: Vector2) -> void:
 	var from: Vector3i = _drag.block
 	var to := _drag_end()
 	var at: Vector2 = _drag.at
-	var on: int = mini(from.y, to.y) if _digs_wall(_drag) else sim.view_level()
+	var on := _wall_level(_drag, to)
 	_drag = {}
 	var kind: String = _tools[sim.tool()].drag
 	if kind == "room":
@@ -2536,7 +2540,8 @@ func _give_area(kind: String, from: Vector3i, to: Vector3i, on: int) -> void:
 	if not done.ok:
 		_refuse(done.text)
 	else:
-		_go_to(on)
+		if kind == "orders":
+			_go_to(on)
 		_tell(done.text)
 		_orders_changed()
 
@@ -2611,7 +2616,7 @@ func _drag_end() -> Vector3i:
 	if not hover.hit:
 		return _drag.block
 	var to: Vector3i = hover.block
-	if not hover.get("wall", false):  # else on the wall of a tall room, any of its levels
+	if not hover.get("wall", false):  # else on a wall, any of its levels
 		to.y = _drag.block.y
 	return to
 
@@ -2624,7 +2629,7 @@ func _check_area(to: Vector3i) -> Dictionary:
 	# While the hover waits, as it told it last: the frame a block is dug has enough to do without a very large count.
 	if _drag.get("key", []) != key and not (_hover_waits and _drag.get("key", [null])[0] == to):
 		_drag.key = key
-		var on: int = mini(_drag.block.y, to.y) if _digs_wall(_drag) else sim.view_level()
+		var on := _wall_level(_drag, to)
 		_drag.area = _as_from(on, func(): return sim.check_area(_drag.block, to))
 	return _drag.area
 
@@ -2924,6 +2929,12 @@ func _show_drag_3d(from: Vector3i, to: Vector3i, tint: Color, blocks: bool, noth
 		behind.set_shader_parameter("edge", Color(edge, 0.45))
 		if on_wall:
 			return
+		if _drag.get("wall", false) and mini(from.y, to.y) < sim.view_level():  # under the shown level, whole blocks: their sides are what shows
+			var start := Vector3(from.min(to))
+			var size := Vector3(from.max(to)) + Vector3.ONE - start
+			highlight.position = start + size / 2.0
+			highlight.scale = (size + box.size - Vector3.ONE) / box.size
+			return
 		var margin := box.size - Vector3.ONE
 		highlight.scale.x = (high.x - low.x + margin.x) / box.size.x
 		highlight.scale.z = (high.z - low.z + margin.z) / box.size.z
@@ -2997,7 +3008,7 @@ func _hover_text() -> String:
 				if not finish.is_empty():
 					what = "smooth " + what
 				what += " on this level" if rise != Vector3i.ZERO or ladder else " wall on this level" if b.y == sim.view_level() \
-					else " wall, %d up" % (b.y - sim.view_level())
+					else " wall, %d %s" % [absi(b.y - sim.view_level()), "up" if b.y > sim.view_level() else "down"]
 				if finish == "torch":
 					what += ", a torch on it"
 				elif finish == "torch out":
