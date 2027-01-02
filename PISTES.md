@@ -130,6 +130,21 @@ dresserait dans le vide.
 - Montrer d'avance ce qu'un ordre va faire.
 - La coupe verticale manque presque partout : c'est une force à garder.
 
+## « Ça d'abord » : choisir ce qui passe avant (noté le 2 janvier 2027)
+
+- Le joueur désigne une zone ou une salle déjà ordonnée, et les nains la font avant le reste.
+- La simulation sait déjà le faire : chaque ordre a une priorité de 1 à 7 (`Sim::set_priority`), mais
+  rien dans le jeu ne permet de la changer. Tous sont à 4, et c'est la distance qui décide.
+
+À creuser :
+
+- Un simple « d'abord » (oui ou non) plutôt que sept degrés ? Faut-il aussi un « plus tard » ?
+- Le geste : un outil que l'on glisse comme Annuler, un bouton sur l'étiquette de la salle, ou les deux ?
+- Comment voit-on sur la scène ce qui passe avant, sans charger les marques des ordres ?
+- Un nain déjà au travail finit-il son bloc avant d'y aller ? C'est le cas aujourd'hui.
+- Le transport vient après tous les ordres qu'un nain peut prendre : tant qu'il en reste pour tous,
+  personne ne range. Faut-il pouvoir le faire passer avant, lui aussi ?
+
 ## Autres envies (notées en décembre 2026)
 
 - **Les rêves d'un nain**, dans sa propre vue, pendant qu'il dort.
