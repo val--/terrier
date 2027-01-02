@@ -365,6 +365,7 @@ impl INode3D for TerrierView {
             whole_material.set_shader_parameter(name, &value);
         }
         cut_material.set_shader_parameter("grid", &cut_style::GRID.to_variant());
+        cut_material.set_shader_parameter("block_edge", &cut_style::BLOCK_EDGE.to_variant());
         cut_material.set_shader_parameter("meadow_grid", &cut_style::MEADOW_GRID.to_variant());
         for material in [
             &mut cut_material.ground,
@@ -638,6 +639,19 @@ impl TerrierView {
         let pointer = Vector3::new(at.x, at.z, f32::from(u8::from(on))).to_variant();
         self.cut_material.set_shader_parameter("pointer", &pointer);
         self.cap_material.set_shader_parameter("pointer", &pointer);
+    }
+
+    /// Whether the blocks are told apart, in level mode: their edges on the walls, and sharper tile lines on every ground
+    /// (`cut_style::BLOCK_GRID`). For the tools that dig.
+    #[func]
+    fn set_block_lines(&mut self, on: bool) {
+        let much = |value: f32| if on { value } else { 0.0 }.to_variant();
+        let (ground, wall) = (much(cut_style::BLOCK_GRID), much(cut_style::WALL_GRID));
+        self.cut_material
+            .set_shader_parameter("block_grid", &ground);
+        self.cap_material
+            .set_shader_parameter("block_grid", &ground);
+        self.cut_material.set_shader_parameter("wall_grid", &wall);
     }
 
     /// The hats' lamps in level mode, or the even light of before: with `on`, what is dug under cover

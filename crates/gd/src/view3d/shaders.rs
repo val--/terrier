@@ -172,6 +172,9 @@ uniform vec4 hill = vec4(1.0);
 // darken.
 uniform float grid = 0.0;
 uniform float meadow_grid = 0.0;
+// The blocks' edges on the walls, with a tool that digs: how much they show, 0 with the others, and their gain.
+uniform float wall_grid = 0.0;
+uniform float block_edge = 1.0;
 // Under the level's floor, the depth fade (`cut_style::depth_factor`, which sets `steps` and
 // `cool`): by steps, so one, two and three or more levels down read apart (the tops of blocks are
 // whole levels down, walls go from step to step). Each step keeps that much of the perceived
@@ -497,6 +500,13 @@ void fragment() {
 		albedo *= smoothed(UV.y) ? dressed(at, width, COLOR.b > COLOR.r, normal) : wound(UV.y) ? vec3(1.0) : matter(at, width, COLOR.b > COLOR.r, normal);
 		NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
 	}
+	// By the height it has, not the one it is drawn at: low walls have theirs too.
+	vec2 on_wall = vec2(abs(face.x) > abs(face.z) ? world_pos.z : world_pos.x, tall);
+	vec2 wall_px = abs(fract(on_wall + 0.5) - 0.5) / max(fwidth(on_wall), vec2(1e-5));
+	if (wall_grid > 0.0 && !turf && UV.y < 1.5 && abs(face.y) < 0.6) {
+		float line = 1.0 - clamp(min(wall_px.x, wall_px.y) - 0.5, 0.0, 1.0);
+		albedo *= mix(1.0, block_edge, wall_grid * line);
+	}
 	float keep = 1.0;
 	// A room seen from one of its upper levels is as bright as from its floor (`tall::sunk`).
 	float depth = clamp(level + lag - world_pos.y - texelFetch(sunk, clamp(ivec2(floor(world_pos.xz - inward(looks))), ivec2(0), textureSize(sunk, 0) - 1), 0).r * 255.0, 0.0, 3.0);
@@ -717,6 +727,8 @@ const float turf_green = GREEN;
 uniform vec3 pointer = vec3(0.0);
 uniform vec2 pointer_reach = vec2(1.0, 2.0);
 uniform float pointer_grid = 0.0;
+// With a tool that digs (`cut_style::BLOCK_GRID`, `TerrierView::set_block_lines`), else 0.
+uniform float block_grid = 0.0;
 // The shown level's tall rooms (`tall.rs`), a texel a column: how high (0: none); green, a
 // ladder; blue, open at the level and known; alpha, 1 for the rock its stairs are cut in, 0.9 a spiral's landing, half for their door. The level
 // over the highest of them.
@@ -1106,7 +1118,7 @@ vec3 dressed(vec3 p, vec3 width, bool rock, inout vec3 normal) {
 }
 
 float tile_lines(float lines, vec2 at) {
-	return lines + pointer.z * pointer_grid * (1.0 - smoothstep(pointer_reach.x, pointer_reach.y, distance(at, pointer.xy)));
+	return lines + max(block_grid, pointer.z * pointer_grid * (1.0 - smoothstep(pointer_reach.x, pointer_reach.y, distance(at, pointer.xy))));
 }
 
 float drawn(float y) {

@@ -103,6 +103,13 @@ pub const MEADOW_GRID: f32 = 0.07;
 pub const POINTER_GRID: f32 = 0.3;
 pub const POINTER_REACH: [f32; 2] = [1.5, 5.0];
 
+/// With a tool in hand that digs (`TerrierView::set_block_lines`), how much more the lines darken every ground, in place of the pointer's
+/// where that is less, and how far the blocks' edges on the walls go from the stone's own shade to `BLOCK_EDGE` times it: pale, for the
+/// joints drawn on the stone are dark and follow no block.
+pub const BLOCK_GRID: f32 = 0.24;
+pub const WALL_GRID: f32 = 0.65;
+pub const BLOCK_EDGE: f32 = 2.6;
+
 /// The meadow's hue drifts from one to the other (linear, per channel) in broad patches, its brightness
 /// hardly: the hollows (`OPEN_STEPS`) show by theirs.
 pub const TINTS: [[f32; 3]; 2] = [[0.97, 1.0, 1.0], [1.06, 1.0, 0.86]];

@@ -354,7 +354,9 @@ The cut's look (`crates/gd/src/cut_style.rs`; not the whole world's, L off, nor 
   tells the hollows.
 - tile lines: hardly any on the meadow (7 % darker, `cut_style::MEADOW_GRID`), 16 % on the other floors and the hills'
   tops, and 30 % more on every ground round the pointer, fading out over 5 blocks (`POINTER_GRID`, `POINTER_REACH`,
-  `TerrierView.set_pointer`; not over the HUD), so the cells count where one aims and the country stays calm.
+  `TerrierView.set_pointer`; not over the HUD), so the cells count where one aims and the country stays calm. With a tool
+  that digs or fills in hand (`main.gd` `DIGS`), every ground has at least 24 % and the walls have pale lines at the blocks' edges
+  (`BLOCK_GRID`, `WALL_GRID`, `TerrierView.set_block_lines`): the blocks to choose from are seen. Not on the grass of a slope.
 - tufts of grass (`crates/gd/src/grass.rs`): a few low blades on about one meadow cell in seven, in
   patches, a little greener and darker than the ground, and now and then a pale flower. They give the
   scale and show the ground nobody touched. On the floors only (not on the hills cut by the level), fixed by the place,

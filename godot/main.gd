@@ -27,6 +27,9 @@ extends Node3D
 ## and orders do not); while paused, a "Paused" label at the top centre and a gold edge around the
 ## window say so (_layout_hud).
 
+## The tools whose work goes block by block into the ground: the blocks are told apart with them (_show_blocks).
+const DIGS := ["dig", "dig_down", "stairs", "ladder", "room", "fill"]
+
 const OK_COLOR := Color(1, 0.86, 0.3, 0.4)
 ## The grey-blue of a hover where the order is refused, and of a drag or ladder level that orders
 ## nothing.
@@ -1654,6 +1657,7 @@ func _exit_tree() -> void:
 func _apply_view() -> void:
 	tools.greyed = not _tools_on()
 	tools.refresh()
+	_show_blocks()
 	minimap.visible = minimap_on and not view_2d and not planning.on
 	planning.marks().visible = planning.on and not view_2d
 	minimap.view.render_target_update_mode = (SubViewport.UPDATE_ALWAYS if minimap.visible
@@ -1849,6 +1853,7 @@ func set_level_cut(on: bool, look := false) -> void:
 		_show_model(false)
 	tools.greyed = not _tools_on()
 	tools.refresh()
+	_show_blocks()
 	level_label.visible = view_2d or on
 	_say(_noting_cancel(_level_cut_toast() if on else "Whole world (0: what is dug under it)", cancelled), true)
 	_level_toast = on
@@ -2379,6 +2384,7 @@ func set_tool(index: int) -> void:
 	cancel_drag()
 	_fit_planning()
 	_update_tool_hud()
+	_show_blocks()
 
 
 ## R: the stairs on the hovered block, not placed yet, turn to the next direction the sim accepts there.
@@ -3182,6 +3188,11 @@ func _build_pause_mark() -> void:
 func _update_tool_hud() -> void:
 	tools.selected = sim.tool()
 	tools.refresh()
+
+
+## The blocks are told apart on the ground and the walls while a tool that digs is in hand (TerrierView.set_block_lines).
+func _show_blocks() -> void:
+	world.set_block_lines(_tools_on() and _tools[sim.tool()].id in DIGS)
 
 
 ## An order given or cancelled on the map, or the stockpile changed: the markers follow it now, and
