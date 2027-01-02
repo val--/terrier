@@ -112,6 +112,7 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 	_falling[at] = true
 	main.items._items_key = []
 	Props.falling(prop)
+	main.sounds.tree_gives(prop.position)
 	var fall := main.create_tween()
 	if side == Vector3.ZERO:  # nowhere to fall: it sinks into its foot
 		fall.tween_property(prop, "scale", Vector3(1.0, 0.01, 1.0), FELL_TIME).set_trans(
@@ -119,8 +120,10 @@ func _fell_prop(at: Vector3i, hit: Dictionary) -> void:
 	else:
 		fall.tween_method(func(a: float): prop.basis = Basis(axis, a) * standing, 0.0, angle,
 			FELL_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	var crown := prop.position + side * Props.crown_reach(prop.get_meta("variant"), height, angle) + Vector3.UP * 0.15
+	if side != Vector3.ZERO:
+		fall.tween_callback(main.sounds.tree_lands.bind(crown))
 	if effects != null:
-		var crown := prop.position + side * Props.crown_reach(prop.get_meta("variant"), height, angle) + Vector3.UP * 0.15
 		fall.tween_callback(effects.thud.bind(crown, hit.top_color))
 	fall.tween_interval(FELL_REST)
 	if side != Vector3.ZERO:

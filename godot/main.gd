@@ -198,6 +198,8 @@ const Altitude := preload("res://altitude.gd")
 const Daylight := preload("res://daylight.gd")
 const SkyClock := preload("res://sky_clock.gd")
 const SpeedKeys := preload("res://speed_keys.gd")
+const Sounds := preload("res://sounds.gd")
+const SoundKey := preload("res://sound_key.gd")
 const Supplies := preload("res://supplies.gd")
 const Journal := preload("res://journal.gd")
 const DARK := 0.55
@@ -258,6 +260,9 @@ var altitude: Altitude
 var daylight: Daylight
 var sky_clock: SkyClock
 var speed_keys: SpeedKeys
+## What is heard, and the key that sets how loud.
+var sounds: Sounds
+var sound_key: SoundKey
 var supplies: Supplies
 ## The map's legend (K; off at the start), where _layout_hud puts it (_build_map_legend).
 var map_legend: PanelContainer
@@ -631,6 +636,8 @@ func _ready() -> void:
 	var crust := Props.rock_material()
 	XRay.apply(crust, XRay.stone_pass)
 	items._loaf = Props.item_shapes(Props.LOAF, crust)[0]
+	sounds = Sounds.new(sim)
+	add_child(sounds)
 	add_dwarf_views()
 	dwarf = dwarves[0]
 	_build_wardrobe()
@@ -763,6 +770,13 @@ func _ready() -> void:
 	speed_keys = SpeedKeys.new()
 	speed_keys.picked.connect(pick_speed)
 	$HUD.add_child(speed_keys)
+	sound_key = SoundKey.new()
+	sound_key.picked.connect(set_volume)
+	$HUD.add_child(sound_key)
+	if _scripted():  # all goes as in play, and nobody hears it
+		AudioServer.set_bus_mute(0, true)
+	else:
+		_give_volume(_kept_view("volume", sounds.volume))
 	supplies = Supplies.new()
 	$HUD.add_child(supplies)
 	camera.cull_mask &= ~DwarfEye.SEEN
@@ -838,6 +852,7 @@ func _process(delta: float) -> void:
 		items._grow_landed(delta)
 		crowns._roll_logs(delta)
 		var rebuilt := world.sync_terrain()
+		sounds.follow(rig, camera)
 		_work_marks.follow(sim, world, sim.view_level() if _level_cut() else -1)
 		room_view._mark_sites(real)
 		if world.roofs() != _roofs:
@@ -964,7 +979,7 @@ func _process(delta: float) -> void:
 	room_tags.visible = view_2d or (_level_cut() and not looking) or planning.on
 	room_view._room_outlines.visible = room_tags.visible
 	if room_tags.visible:
-		var panels := [tools, minimap, section, room_card, journal, level_panel, colony, side, help, message, new_game, sky_clock, speed_keys, supplies, leave_room].filter(func(c): return c.visible)
+		var panels := [tools, minimap, section, room_card, journal, level_panel, colony, side, help, message, new_game, sky_clock, speed_keys, sound_key, supplies, leave_room].filter(func(c): return c.visible)
 		var held: Array = panels.map(func(c): return c.get_global_rect())
 		if planning.on and not view_2d:
 			held += planning.ruler
@@ -1223,6 +1238,8 @@ func add_dwarf_views() -> void:
 		effects.shakes_camera = index == 0
 		add_child(effects)
 		view.impact.connect(effects.on_impact)
+		view.impact.connect(func(hit: Dictionary): sounds.strike(hit, effects.in_view(hit.target)))
+		view.landed.connect(sounds.step)
 		if index == 0:
 			feel = effects
 
@@ -1244,6 +1261,17 @@ func set_low_walls(on: bool) -> void:
 	_level_toast = false
 	_apply_cut()
 	_keep_view("low_walls", on)
+
+
+## The key after those of the speed (sound_key.gd): how loud the game is, kept for the next one (VIEW_FILE).
+func set_volume(to: float) -> void:
+	_give_volume(to)
+	_keep_view("volume", to)
+
+
+func _give_volume(to: float) -> void:
+	sounds.set_volume(to)
+	sound_key.follow(to)
 
 
 func _keep_view(what: String, value: Variant) -> void:
@@ -2060,15 +2088,16 @@ func _layout_hud(real := 0.0) -> void:
 	sky_clock.reset_size()
 	speed_keys.follow(GameSpeed.speed, GameSpeed.going())
 	speed_keys.reset_size()
-	var beside_help := (new_game.size.x + 8.0 if new_game.visible else 0.0) + sky_clock.size.x + 8.0 + speed_keys.size.x + 8.0
+	var beside_help := (new_game.size.x + 8.0 if new_game.visible else 0.0) + sky_clock.size.x + 8.0 + speed_keys.size.x + 8.0 + sound_key.size.x + 8.0
 	_fit(help, column - beside_help)
 	new_game.position = Vector2(help.get_rect().end.x + 8.0, help.position.y)
 	sky_clock.position = Vector2((new_game if new_game.visible else help).get_rect().end.x + 8.0, help.position.y)
 	speed_keys.position = Vector2(sky_clock.get_rect().end.x + 8.0, help.position.y)
+	sound_key.position = Vector2(speed_keys.get_rect().end.x + 8.0, help.position.y)
 	supplies.visible = not help_full  # the whole help needs the room
 	if supplies.visible:
 		supplies.follow(sim, real)
-		supplies.position = Vector2(speed_keys.get_rect().end.x + 8.0, help.position.y)
+		supplies.position = Vector2(sound_key.get_rect().end.x + 8.0, help.position.y)
 		supplies.fit(help.position.x + column - supplies.position.x)
 	level_panel.position = Vector2(help.position.x, help.position.y + help.size.y + 4.0)
 	pause_mark.visible = GameSpeed.paused()
@@ -2152,7 +2181,7 @@ func _layout_hud(real := 0.0) -> void:
 			minimap.get_global_rect() if minimap.visible else Rect2(),
 			section.get_global_rect() if section.visible else Rect2(),
 			message.get_global_rect() if message.visible else Rect2(),
-			new_game.get_global_rect() if new_game.visible else Rect2(), sky_clock.get_global_rect(), speed_keys.get_global_rect(),
+			new_game.get_global_rect() if new_game.visible else Rect2(), sky_clock.get_global_rect(), speed_keys.get_global_rect(), sound_key.get_global_rect(),
 			supplies.get_global_rect() if supplies.visible else Rect2(),
 			pause_mark.get_global_rect() if pause_mark.visible else Rect2()]:
 		if other.has_area() and legend.intersects(other):

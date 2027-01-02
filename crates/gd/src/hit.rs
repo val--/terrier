@@ -44,6 +44,16 @@ pub fn struck_kind(world: &World, changed: &[BlockChange], target: Pos) -> Block
         .map_or_else(|| world.get(target), |c| c.from.kind())
 }
 
+/// What a foot in `cell` comes down on: the ramp or the stairs in it, else the block under it. Air: nothing.
+pub fn trodden_kind(world: &World, cell: Pos) -> BlockKind {
+    let within = world.get(cell);
+    if within.is_solid() {
+        within
+    } else {
+        world.get(cell.down())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,6 +132,18 @@ mod tests {
             struck_face(&w, DWARF, Pos::new(3, 2, 2)),
             Pos::new(-1, 0, 0)
         );
+    }
+
+    #[test]
+    fn a_foot_treads_the_block_under_it_or_the_ramp_it_is_in() {
+        let mut w = flat();
+        w.set(Pos::new(2, 2, 2), BlockKind::Grass);
+        w.set_ramp(Pos::new(3, 3, 2), BlockKind::Grass, terrier_sim::Dir::PlusX);
+        let trodden = |x, y| trodden_kind(&w, Pos::new(x, y, 2));
+        assert_eq!(trodden(2, 3), BlockKind::Grass);
+        assert_eq!(trodden(1, 3), BlockKind::Rock);
+        assert_eq!(trodden(3, 3), BlockKind::Grass, "a slope of the meadow");
+        assert_eq!(trodden(1, 5), BlockKind::Air);
     }
 
     /// Every hit of a real dig reports the target's kind, the breaking one too (the block is air

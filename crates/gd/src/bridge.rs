@@ -1467,6 +1467,18 @@ impl TerrierSim {
         mesher::is_turf(self.sim.world(), to_pos(block))
     }
 
+    /// What a foot at `at` comes down on: its kind as a hit tells it ("Grass", "Dirt", "Rock"), "Air" over nothing.
+    #[func]
+    fn trodden(&self, at: Vector3) -> GString {
+        let cell = Pos::new(
+            at.x.floor() as i32,
+            (at.y + 0.02).floor() as i32,
+            at.z.floor() as i32,
+        );
+        let kind = hit::trodden_kind(self.sim.world(), cell);
+        GString::from(&format!("{kind:?}"))
+    }
+
     /// Whether the floor `block` is worked smooth.
     #[func]
     fn is_smooth_floor(&self, block: Vector3i) -> bool {

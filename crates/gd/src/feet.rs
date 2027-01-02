@@ -55,6 +55,8 @@ const HOLD_REACH: f32 = 0.2;
 const HOLD_EASE: f32 = 20.0;
 /// How high the toes are when nothing is left of that (model units).
 const LET_GO: f32 = 0.08;
+/// Once its toes were this high in the clip (model units), a foot that is down again made a step (`landed`).
+const ALOFT: f32 = 0.021;
 /// The toes come forward in the clip when they go this far ahead from a frame to the next (model units).
 const FORWARD: f32 = 0.0005;
 const STEPPED: f32 = 0.03;
@@ -117,6 +119,9 @@ struct Foot {
     slip: Vector3,
     /// On its way back to the clip's place.
     stepping: bool,
+    /// It has left the ground (ALOFT) and is not down yet; it came down in this frame.
+    aloft: bool,
+    lands: bool,
     /// How far it is lifted over the ground on its way.
     clear: f32,
     /// The ground's height under it, eased (none yet: INF), and that over the body's.
@@ -229,6 +234,8 @@ impl ISkeletonModifier3D for FootPlacement {
                     spot: Vector3::ZERO,
                     slip: Vector3::ZERO,
                     stepping: false,
+                    aloft: false,
+                    lands: false,
                     clear: 0.0,
                     floor: f32::INFINITY,
                     lift: 0.0,
@@ -286,18 +293,27 @@ impl ISkeletonModifier3D for FootPlacement {
             soles[2 * i..2 * i + 2].copy_from_slice(&ends);
         }
         self.soles = PackedVector3Array::from(soles);
+        let landed = [0, 1].map(|i| feet[i].lands.then_some(soles[2 * i + 1]));
         self.feet = feet;
+        for at in landed.into_iter().flatten() {
+            self.signals().landed().emit(at);
+        }
     }
 }
 
 #[godot_api]
 impl FootPlacement {
+    /// A foot of his comes down after a step, its toes at `at` in the world.
+    #[signal]
+    fn landed(at: Vector3);
+
     /// Not seen for a while, his feet are where the clip and the ground there have them, not on their way from where they were.
     #[func]
     fn forget(&mut self) {
         for foot in &mut self.feet {
             foot.held = false;
             foot.stepping = false;
+            foot.aloft = false;
             foot.slip = Vector3::ZERO;
             foot.was = None;
             foot.clear = 0.0;
@@ -446,8 +462,11 @@ impl FootPlacement {
     fn hold(&self, foot: &mut Foot, toes: Vector3, to_world: Transform3D, delta: f32) {
         let forward = (toes - foot.toes).dot(foot.ahead);
         foot.toes = toes;
+        let down = toes.y <= foot.rest.y + DOWN;
+        foot.lands = foot.aloft && down && self.steps;
+        foot.aloft = !down && (foot.aloft || toes.y > foot.rest.y + ALOFT);
         foot.stepping = foot.stepping && foot.slip.length() > STEPPED;
-        if foot.stepping || !self.holds || toes.y > foot.rest.y + DOWN || forward > FORWARD {
+        if foot.stepping || !self.holds || !down || forward > FORWARD {
             foot.held = false;
             // None left once the foot is up: under his hip, it would throw the leg out sideways.
             let left = (1.0 - (toes.y - foot.rest.y) / LET_GO).max(0.0);

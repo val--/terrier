@@ -34,6 +34,8 @@ extends Node3D
 ## A pickaxe hit landed: the sim's `dig_hit` event (target, hit, hits_needed, face, kind, color,
 ## top_color; see TerrierSim.advance), one per hit, on the frame the view learns of it.
 signal impact(hit: Dictionary)
+## A foot of his comes down after a step, its toes at `at` (FootPlacement; not while nobody sees him, `be_seen`).
+signal landed(at: Vector3)
 
 const DwarfEye := preload("res://dwarf_eye.gd")
 const DwarfArms := preload("res://dwarf_arms.gd")
@@ -629,6 +631,7 @@ func _add_model() -> void:
 	skeleton.add_child(_gestures)
 	skeleton.move_child(_gestures, _rig.feet.get_index())  # before foot placement
 	_feet = _rig.feet
+	_feet.landed.connect(landed.emit)
 	_clear = Clearance.new(sim, _gestures)
 	skeleton.add_child(_clear)
 	skeleton.move_child(_clear, _feet.get_index() + 1)  # once his feet have put him where he is

@@ -26,7 +26,7 @@ const HITSTOP_CATCHUP := 0.35
 
 # --- Camera shake ---------------------------------------------------------------------------------
 ## Peak offset in pixels of a 720 px tall view (the same on screen at any zoom) and seconds to
-## settle back to exactly zero. Only when the struck face is on screen and its dig in view (`_in_view`).
+## settle back to exactly zero. Only when the struck face is on screen and its dig in view (`in_view`).
 const SHAKE_HIT_PX := 2.0
 const SHAKE_HIT_TIME := 0.16
 const SHAKE_BREAK_PX := 5.0
@@ -316,7 +316,7 @@ func on_impact(e: Dictionary) -> void:
 	_freeze_left = maxf(_freeze_left, HITSTOP_BREAK if broke else HITSTOP_HIT)
 	_squash_t = 0.0
 	_squash_amp = SQUASH_BREAK if broke else SQUASH_HIT
-	if shakes_camera and _in_view(target) and camera.is_position_in_frustum(face):
+	if shakes_camera and in_view(target) and camera.is_position_in_frustum(face):
 		_start_shake(SHAKE_BREAK_PX if broke else SHAKE_HIT_PX, SHAKE_BREAK_TIME if broke else SHAKE_HIT_TIME)
 	var count := CHIPS_BREAK if broke else CHIPS_HIT
 	var size_scale := CHIP_BREAK_SCALE if broke else 1.0
@@ -374,9 +374,9 @@ func _process(delta: float) -> void:
 	_draw_all()
 
 
-## Whether the dig of `target` is in view: with the level cut, on the shown level (the block's or the
+## Whether the dig of `target` is in view (also for its sound: what is not is heard through the rock): with the level cut, on the shown level (the block's or the
 ## digger's); in the whole world, not under the ground.
-func _in_view(target: Vector3i) -> bool:
+func in_view(target: Vector3i) -> bool:
 	if world.level_mode():
 		return sim.view_level() in [target.y, sim.dwarf_cell(dwarf.index).y]
 	return not world.is_buried(dwarf.position)

@@ -9,7 +9,7 @@ Work through these in order. Keep the same seed, orders and recorded states for 
 For each speed change, alternate the old and new versions at least twice each on the same machine ([performance.md](performance.md)).
 If a suspected cost is small, record the result and move on. The margin aimed at and the machines are in [Speed](#speed).
 
-1. **A few plain sounds**: the pickaxe, a tree falling, footsteps; then wind and birds by day, crickets at night. The game has none. Made here, or downloaded once the owner agrees.
+1. **More sounds**: wind and birds by day, crickets at night. The pickaxe, the trees and the footsteps are there ([Sounds](interface.md#sounds)), to be judged by ear in play. Made here, or downloaded once the owner agrees.
 2. **Simplify interruptions and needs**, just before the first new activity (berries, sleep at night), which will show what it has to allow.
    Give each activity one place to say when it can stop, what progress it keeps and what it releases.
    Check eating, sleeping and resuming work, including a save and reload.

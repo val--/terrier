@@ -351,6 +351,25 @@ two compose is written once, at the top of `game_speed.gd`. The sim is untouched
   the top centre under the help, the gold edge around the window and the toast clear of both the label and
   the tool bar; running, none (`71g`); each shot fails when two parts of the HUD overlap.
 
+## Sounds
+
+`godot/sounds.gd` plays what is heard, out of files made by `tools/make-sounds` (plain Python: noise and ringing modes, nothing recorded or downloaded; the
+same script gives the same files, `godot/sounds/`). To change one: change its recipe there, run it, then the import. How loud each is and how far it
+carries is set in `sounds.gd` `KINDS`.
+
+- **The pickaxe**: each stroke (the sim's `dig_hit`), on rock, on earth or in a trunk; the last one is the block that comes apart. On a wall worked
+  smooth, a lighter one.
+- **A tree**: its trunk cracks as it starts to go (`tree_crowns.gd` `_fell_prop`), its crown thumps and rustles where it lands.
+- **The footsteps**: a foot that comes down in the clip, as placed (`feet.rs`, the signal `landed`), on grass, earth or rock (`TerrierSim.trodden`). None on
+  a ladder, nor from a dwarf nobody sees, whose feet are not worked out.
+
+The ear is over the point looked at, as far back as the view is tall: zoomed out, the steps are lost first. A dig out of sight, under the ground or on
+another level, is heard dull, through the rock. The pause holds the sounds. At 2x and 4x the steps are softer, not higher.
+The key after those of the speed (`sound_key.gd`) goes from full to low to off; the choice is kept with those of the view. The shots and the benches
+play everything with the machine silent. Shots: `--sounds-only` (`shots/sounds.gd`, `134*.png`, in no other run), which tells that each stroke, step and
+tree is heard once and as what it is, not how it sounds.
+With 30 dwarves at work (`--bench-busy`, 192 wide) a frame takes 13.4 ms on average with them as without, two runs each in turn.
+
 ## Lively map
 
 The map opens in its lively look: the glyph grid stays as it is and as readable, and motion and

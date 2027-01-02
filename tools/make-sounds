@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Makes the game's sounds (godot/sounds/*.wav) out of noise and ringing modes: nothing recorded, nothing downloaded. Chance is drawn from
+each file's name, so the same script gives the same files. What plays them, how loud and when: godot/sounds.gd.
+
+Usage: python tools/make-sounds [name...]     all of them, or those whose name begins so
+Then import them: godot --headless --path godot --import"""
+import array
+import math
+import pathlib
+import random
+import sys
+import wave
+
+RATE = 44100
+OUT = pathlib.Path(__file__).resolve().parent.parent / "godot/sounds"
+
+
+def silence(seconds):
+	return [0.0] * int(seconds * RATE)
+
+
+def add(to, what, at=0.0, gain=1.0):
+	start = int(at * RATE)
+	for i, v in enumerate(what[:max(0, len(to) - start)]):
+		to[start + i] += v * gain
+	return to
+
+
+def noise(r, seconds, decay, attack=0.0005):
+	"""White noise that dies away: `decay` seconds to 37 %."""
+	return [r.uniform(-1, 1) * min(1.0, i / RATE / attack) * math.exp(-i / RATE / decay) for i in range(int(seconds * RATE))]
+
+
+def low(x, hz):
+	"""Keeps what is under `hz`: two gentle poles."""
+	k = 1.0 - math.exp(-math.tau * hz / RATE)
+	a = b = 0.0
+	out = []
+	for v in x:
+		a += (v - a) * k
+		b += (a - b) * k
+		out.append(b)
+	return out
+
+
+def high(x, hz):
+	return [v - w for v, w in zip(x, low(x, hz))]
+
+
+def mode(seconds, hz, decay, slide=0.0, phase=0.0):
+	"""A part of a thing that rings, `hz` high, `slide` of it higher as it is struck."""
+	out, turn = [], phase
+	for i in range(int(seconds * RATE)):
+		t = i / RATE
+		turn += math.tau * hz * (1.0 + slide * math.exp(-t / 0.018)) / RATE
+		out.append(math.sin(turn) * math.exp(-t / decay) * min(1.0, t / 0.0006))
+	return out
+
+
+def grains(r, to, begin, end, count, hz, loud, thins=1.6):
+	"""Small pieces that fall and knock, fewer and fewer: short rings between the two `hz`."""
+	for _ in range(count):
+		at = begin + (end - begin) * r.random() ** thins
+		left = 1.0 - (at - begin) / (end - begin)
+		pitch = math.exp(r.uniform(math.log(hz[0]), math.log(hz[1])))
+		size = r.uniform(0.25, 1.0) ** 2 * loud * (0.25 + 0.75 * left)
+		add(to, mode(0.03, pitch, r.uniform(0.002, 0.007), phase=r.uniform(0, 6)), at, size)
+		add(to, low(noise(r, 0.012, 0.002), pitch * 2.0), at, size * 0.8)
+
+
+# --- The pickaxe ---
+
+def pick_rock(r):
+	"""Iron on stone: a click, the short ring of the head, the knock of the block, and grit."""
+	out = silence(0.42)
+	shift = r.uniform(0.93, 1.07)
+	add(out, high(noise(r, 0.01, 0.0014, 0.0001), 1500), 0, 0.75)
+	for hz, decay, gain in [(1730, 0.045, 0.16), (2790, 0.06, 0.15), (4210, 0.04, 0.10), (5870, 0.025, 0.06)]:
+		add(out, mode(0.4, hz * shift * r.uniform(0.985, 1.015), decay * r.uniform(0.8, 1.2), phase=r.uniform(0, 6)), 0, gain * r.uniform(0.6, 1.1))
+	add(out, high(low(noise(r, 0.2, 0.022), 1900), 320), 0, 1.5)
+	add(out, mode(0.25, 172 * shift, 0.035, 0.6), 0, 0.65)
+	grains(r, out, 0.05, 0.36, 9, (900, 3400), 0.11)
+	return out
+
+
+def pick_earth(r):
+	"""Into the ground: a dull thump, and the crumbs."""
+	out = silence(0.36)
+	shift = r.uniform(0.92, 1.08)
+	add(out, mode(0.3, 92 * shift, 0.05, 0.9), 0, 0.95)
+	add(out, low(noise(r, 0.25, 0.035, 0.002), 1000), 0, 1.5)
+	add(out, high(low(noise(r, 0.16, 0.03, 0.004), 3400), 900), 0.004, 0.45)
+	grains(r, out, 0.05, 0.3, 14, (350, 1500), 0.10)
+	return out
+
+
+def pick_wood(r):
+	"""Into a trunk: a hollow knock."""
+	out = silence(0.36)
+	shift = r.uniform(0.93, 1.07)
+	add(out, high(noise(r, 0.012, 0.002, 0.0002), 900), 0, 0.45)
+	for hz, decay, gain in [(214, 0.05, 0.6), (437, 0.04, 0.5), (791, 0.026, 0.32), (1290, 0.017, 0.2), (2130, 0.01, 0.12)]:
+		add(out, mode(0.34, hz * shift * r.uniform(0.98, 1.02), decay, 0.12, r.uniform(0, 1)), 0, gain)
+	add(out, low(noise(r, 0.12, 0.018), 1400), 0, 0.8)
+	grains(r, out, 0.04, 0.2, 4, (1200, 2800), 0.05)
+	return out
+
+
+def break_rock(r):
+	"""The block comes apart: a crack, then stones that roll and settle."""
+	out = silence(0.95)
+	add(out, pick_rock(r), 0, 0.8)
+	add(out, low(noise(r, 0.6, 0.11, 0.006), 420), 0.01, 1.8)
+	add(out, mode(0.4, 74, 0.09, 0.7), 0.01, 0.8)
+	grains(r, out, 0.03, 0.85, 70, (420, 2600), 0.34)
+	return out
+
+
+def break_earth(r):
+	"""The ground gives way: softer, with no stone that knocks."""
+	out = silence(0.75)
+	add(out, pick_earth(r), 0, 0.8)
+	add(out, low(noise(r, 0.6, 0.12, 0.012), 620), 0.015, 1.4)
+	add(out, high(low(noise(r, 0.6, 0.1, 0.02), 2600), 700), 0.03, 0.35)
+	grains(r, out, 0.04, 0.65, 55, (240, 1100), 0.2)
+	return out
+
+
+# --- A tree that falls: tree_crowns.gd FELL_TIME is between the two ---
+
+def tree_crack(r):
+	"""The trunk gives: fibres that snap, closer and closer, over a creak."""
+	out = silence(0.85)
+	at, apart = 0.0, 0.11
+	while at < 0.6:
+		snap = silence(0.1)
+		add(snap, high(noise(r, 0.05, r.uniform(0.002, 0.007), 0.0002), 500), 0, 1.0)
+		for hz in (380, 870, 1540):
+			add(snap, mode(0.09, hz * r.uniform(0.8, 1.25), r.uniform(0.006, 0.018)), 0, 0.4)
+		add(out, snap, at, r.uniform(0.3, 1.0) * (1.0 if at < 0.02 else 0.65))
+		at += apart * r.uniform(0.35, 1.3)
+		apart = max(0.022, apart * 0.84)
+	# The creak: wood that sticks and slips, each slip a small knock.
+	creak, at, rate = silence(0.7), 0.03, r.uniform(48, 60)
+	while at < 0.6:
+		add(creak, mode(0.02, r.uniform(560, 640), 0.005), at, math.sin(math.pi * at / 0.63) ** 0.7)
+		add(creak, mode(0.02, r.uniform(1080, 1240), 0.003), at, 0.5 * math.sin(math.pi * at / 0.63))
+		at += r.uniform(0.85, 1.15) / rate
+		rate *= 1.018
+	return add(out, creak, 0, 0.35)
+
+
+def tree_land(r):
+	"""The crown comes down: a heavy thump, branches, then leaves that settle."""
+	out = silence(1.7)
+	add(out, mode(0.7, 52, 0.16, 0.8), 0.02, 1.2)
+	add(out, low(noise(r, 0.6, 0.09, 0.004), 260), 0.02, 3.0)
+	leaves = high(low(noise(r, 1.6, 0.34, 0.035), 5200), 1100)
+	sway = [1.0 + 0.35 * math.sin(i / RATE * 41 + 2.0 * math.sin(i / RATE * 13)) for i in range(len(leaves))]
+	add(out, [v * s for v, s in zip(leaves, sway)], 0, 0.75)
+	for _ in range(16):  # the branches
+		at = 0.01 + 0.45 * r.random() ** 1.8
+		for hz in (620, 1310):
+			add(out, mode(0.06, hz * r.uniform(0.7, 1.5), r.uniform(0.004, 0.012)), at, r.uniform(0.08, 0.3))
+		add(out, high(noise(r, 0.02, 0.003, 0.0002), 900), at, r.uniform(0.08, 0.3))
+	return out
+
+
+# --- Footsteps: the heel, then the sole ---
+
+def step_grass(r):
+	out = silence(0.24)
+	for at, gain in [(0.0, 0.7), (r.uniform(0.045, 0.07), 1.0)]:
+		add(out, high(low(noise(r, 0.15, 0.028, 0.012), r.uniform(3200, 4600)), 1000), at, 0.75 * gain)
+		add(out, low(noise(r, 0.12, 0.02, 0.004), 330), at, 1.5 * gain)
+	return out
+
+
+def step_earth(r):
+	out = silence(0.22)
+	add(out, mode(0.15, r.uniform(82, 98), 0.028, 0.5), 0, 0.8)
+	for at, gain in [(0.0, 1.0), (r.uniform(0.045, 0.065), 0.55)]:
+		add(out, low(noise(r, 0.12, 0.02, 0.003), r.uniform(620, 850)), at, 1.5 * gain)
+	grains(r, out, 0.02, 0.15, 6, (500, 1700), 0.07)
+	return out
+
+
+def step_rock(r):
+	out = silence(0.22)
+	shift = r.uniform(0.9, 1.1)
+	for at, gain in [(0.0, 1.0), (r.uniform(0.05, 0.07), 0.5)]:
+		add(out, mode(0.1, 190 * shift, 0.018, 0.5), at, 0.6 * gain)
+		add(out, high(low(noise(r, 0.08, 0.010, 0.0008), 2300), 420), at, 1.3 * gain)
+		add(out, mode(0.05, 940 * shift, 0.007), at, 0.16 * gain)
+	grains(r, out, 0.03, 0.16, 5, (1400, 3600), 0.05)
+	return out
+
+
+SOUNDS = [(pick_rock, 5), (pick_earth, 5), (pick_wood, 4), (break_rock, 3), (break_earth, 3), (tree_crack, 2), (tree_land, 2),
+	(step_grass, 6), (step_earth, 6), (step_rock, 6)]
+PEAK = 0.85
+
+
+def finish(x):
+	"""Nothing under what a speaker gives, all as loud at their peak, rounded rather than cut there, no click at the end."""
+	x = high(x, 30)
+	top = max(map(abs, x))
+	x = [math.tanh(1.4 * v / top) / math.tanh(1.4) * PEAK for v in x]
+	fade = int(0.02 * RATE)
+	for i in range(fade):
+		x[-1 - i] *= i / fade
+	return x
+
+
+def main():
+	OUT.mkdir(exist_ok=True)
+	for make, many in SOUNDS:
+		for i in range(many):
+			name = f"{make.__name__}_{i + 1}"
+			if sys.argv[1:] and not name.startswith(tuple(sys.argv[1:])):
+				continue
+			x = finish(make(random.Random(name)))
+			with wave.open(str(OUT / (name + ".wav")), "wb") as file:
+				file.setnchannels(1)
+				file.setsampwidth(2)
+				file.setframerate(RATE)
+				file.writeframes(array.array("h", [round(v * 32767) for v in x]).tobytes())
+			loud = 20 * math.log10(math.sqrt(sum(v * v for v in x) / len(x)))
+			print(f"{name}: {len(x) / RATE:.2f} s, {loud:.0f} dB on average")
+
+
+if __name__ == "__main__":
+	main()
