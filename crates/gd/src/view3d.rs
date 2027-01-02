@@ -34,6 +34,7 @@ use godot::classes::{
     ArrayMesh, Camera3D, INode3D, Image, ImageTexture, ImageTexture3D, Material, Mesh,
     MeshInstance3D, MultiMesh, Node3D, Shader, ShaderMaterial,
 };
+use godot::obj::GdRef;
 use godot::prelude::*;
 use terrier_sim::sim::world_after;
 use terrier_sim::world::CHUNK_SIZE;
@@ -102,6 +103,30 @@ impl Paint {
         if let Some(eye) = &mut self.eye {
             eye.set_shader_parameter(name, value);
         }
+    }
+}
+
+/// The ground of a world as a `TerrierView` draws it.
+pub struct Drawn<'a> {
+    sim: GdRef<'a, TerrierSim>,
+    /// How the shown level is drawn, in level mode.
+    cut: Option<Cut>,
+}
+
+impl Drawn<'_> {
+    /// `TerrierSim::ground_height`, as drawn.
+    pub fn ground(&self, x: f32, z: f32, near: f32) -> f32 {
+        match self.cut {
+            None => self.sim.ground_height(x, z, near),
+            Some(cut) => cut.drawn(self.sim.ground_height(x, z, cut.real(near))),
+        }
+    }
+
+    /// `TerrierSim::tread_height`, as drawn; none where it finds none.
+    pub fn tread(&self, x: f32, z: f32, near: f32) -> Option<f32> {
+        let near = self.cut.map_or(near, |cut| cut.real(near));
+        let height = self.sim.tread_height(x, z, near);
+        (!height.is_nan()).then(|| self.cut.map_or(height, |cut| cut.drawn(height)))
     }
 }
 
@@ -1940,19 +1965,12 @@ impl TerrierView {
     }
 
     /// `TerrierSim::ground_height` and `tread_height` (none where it finds none), `near` and what they give as it is drawn.
-    pub fn drawn_ground(&self, x: f32, z: f32, near: f32) -> f32 {
-        let sim = self.sim.bind();
-        self.shown().map_or_else(
-            || sim.ground_height(x, z, near),
-            |cut| cut.drawn(sim.ground_height(x, z, cut.real(near))),
-        )
-    }
-
-    pub fn drawn_tread(&self, x: f32, z: f32, near: f32) -> Option<f32> {
-        let sim = self.sim.bind();
-        let cut = self.shown();
-        let height = sim.tread_height(x, z, cut.map_or(near, |cut| cut.real(near)));
-        (!height.is_nan()).then(|| cut.map_or(height, |cut| cut.drawn(height)))
+    /// The ground as it is drawn, to be asked many times over (`FootPlacement`).
+    pub fn drawn(&self) -> Drawn<'_> {
+        Drawn {
+            cut: self.shown(),
+            sim: self.sim.bind(),
+        }
     }
 
     /// How the shown level is drawn, in level mode.

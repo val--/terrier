@@ -21,7 +21,7 @@ use godot::prelude::*;
 use std::f32::consts::{PI, TAU};
 
 use crate::turns::{arc, get, leg, orthonormal, slerp, smoothstep, turned_from_rest, unit};
-use crate::view3d::TerrierView;
+use crate::view3d::{Drawn, TerrierView};
 
 /// How much wider what lies low is for a foot on its way: it goes up before it is there; and for one that is down: half his boot.
 const LOW_AHEAD: f32 = 0.17;
@@ -45,6 +45,8 @@ const MAX_HIP_DROP: f32 = 0.14;
 /// Where the slope lifts it over that, the foot comes in towards the middle of him, where the slope is lower, in steps of
 /// this share of the way: his legs are short, and going down the back one trailed inside the slope.
 const COMES_IN: f32 = 0.125;
+/// Under this (metres) it is where it was again, and the ground there is not looked for twice; the hips' drop (MAX_HIP_DROP) too.
+const COME_BACK: f32 = 1e-5;
 /// A foot is down when the clip has its toes this near their height standing (model units); it is held at
 /// most HOLD_REACH from where the clip has it (metres), then steps there, down again STEPPED from it; off the ground, that is forgotten at
 /// HOLD_EASE per second.
@@ -85,6 +87,15 @@ const LEGS: [[&str; 4]; 2] = [
 struct Under {
     faces: Vector3,
     height: f32,
+}
+
+/// The ground he walks, for a frame: the world's, or the script's where there is none.
+struct Ground<'a> {
+    world: Option<Drawn<'a>>,
+    script: &'a Callable,
+    /// `FootPlacement::body_y`.
+    body_y: f32,
+    rails: &'a [Vector2],
 }
 
 struct Foot {
@@ -243,21 +254,35 @@ impl ISkeletonModifier3D for FootPlacement {
         let k = (RATE * delta).min(1.0);
         self.stride_now += (self.stride - self.stride_now) * (1.0 - (-STRIDE_RATE * delta).exp());
         let mut feet = std::mem::take(&mut self.feet);
+        let (world, script, rails) = (self.world.clone(), self.ground.clone(), self.rails.clone());
+        let view = world.as_ref().map(|world| world.bind());
+        let ground = Ground {
+            world: view.as_ref().map(|view| view.drawn()),
+            script: &script,
+            body_y: self.body_y,
+            rails: rails.as_slice(),
+        };
         // The ground under each foot, against the ground under the body.
-        let wants = [0, 1].map(|i| self.find_ground(&mut feet[i], &skel, to_world, k, delta));
+        let wants =
+            [0, 1].map(|i| self.find_ground(&mut feet[i], &ground, &skel, to_world, k, delta));
         let drop = wants[0].min(wants[1]).clamp(-MAX_HIP_DROP, 0.0);
         self.drop += (drop - self.drop) * k;
+        if drop == 0.0 && self.drop.abs() < COME_BACK {
+            self.drop = 0.0; // all his bones stay as they are
+        }
         self.reach_perch(delta);
 
         // World vectors in skeleton space (the model is scaled and turned).
         let up = to_skel.basis * Vector3::UP;
         let clip = [0, 1].map(|i: usize| skel.get_bone_global_pose(feet[i].ankle));
-        let mut hip = skel.get_bone_global_pose(self.hip);
-        hip.origin += up * self.drop;
-        skel.set_bone_global_pose(self.hip, hip);
+        if self.drop != 0.0 {
+            let mut hip = skel.get_bone_global_pose(self.hip);
+            hip.origin += up * self.drop;
+            skel.set_bone_global_pose(self.hip, hip);
+        }
         let mut soles = [Vector3::ZERO; 4];
         for i in 0..2 {
-            let ends = self.place(i, &feet[i], clip[i], &mut skel, to_world, to_skel);
+            let ends = self.place(i, &feet[i], &ground, clip[i], &mut skel, to_world);
             soles[2 * i..2 * i + 2].copy_from_slice(&ends);
         }
         self.soles = PackedVector3Array::from(soles);
@@ -285,6 +310,7 @@ impl FootPlacement {
     fn find_ground(
         &self,
         foot: &mut Foot,
+        ground: &Ground,
         skel: &Gd<Skeleton3D>,
         to_world: Transform3D,
         k: f32,
@@ -296,7 +322,7 @@ impl FootPlacement {
         self.hold(foot, toes + foot.short, to_world, delta);
         let ankle = to_world * (get(skel, foot.ankle).origin + foot.short) + foot.slip;
         let toes = to_world * (toes + foot.short) + foot.slip;
-        let mut on = self.under(ankle, toes);
+        let mut on = ground.under(ankle, toes);
         let mut comes_in = Vector3::ZERO;
         if on.height > self.body_y + 0.01 {
             let thigh = to_world * get(skel, foot.thigh).origin;
@@ -310,11 +336,15 @@ impl FootPlacement {
             while on.height > most && share < 1.0 {
                 share += COMES_IN;
                 comes_in = way * share;
-                on = self.under(ankle + comes_in, toes + comes_in);
+                on = ground.under(ankle + comes_in, toes + comes_in);
             }
         }
         foot.comes_in += (comes_in - foot.comes_in) * k;
-        on = self.under(ankle + foot.comes_in, toes + foot.comes_in);
+        if comes_in == Vector3::ZERO && foot.comes_in.length() < COME_BACK {
+            foot.comes_in = Vector3::ZERO; // `on` is the ground there
+        } else {
+            on = ground.under(ankle + foot.comes_in, toes + foot.comes_in);
+        }
         let want = (on.height - self.body_y).clamp(-MAX_LIFT, MAX_LIFT);
         let under = self.body_y + want;
         if (foot.floor - under).abs() < MAX_LIFT {
@@ -345,11 +375,12 @@ impl FootPlacement {
         &self,
         i: usize,
         foot: &Foot,
+        ground: &Ground,
         mut clip: Transform3D,
         skel: &mut Gd<Skeleton3D>,
         to_world: Transform3D,
-        to_skel: Transform3D,
     ) -> [Vector3; 2] {
+        let to_skel = to_world.affine_inverse();
         let up = to_skel.basis * Vector3::UP;
         let mut knee = 0.0;
         let own =
@@ -392,7 +423,7 @@ impl FootPlacement {
         skel.set_bone_global_pose(foot.ankle, placed);
         if angle(foot.tilt) > 0.02 {
             let toes = get(skel, foot.toe).origin;
-            placed.basis = self.toes_out(foot, placed, toes, to_world) * placed.basis;
+            placed.basis = ground.toes_out(foot, placed, toes, to_world) * placed.basis;
             skel.set_bone_global_pose(foot.ankle, placed);
         }
         let shin = turned_from_rest(skel, foot.calf);
@@ -409,36 +440,6 @@ impl FootPlacement {
             to_world * placed.origin,
             to_world * get(skel, foot.toe).origin,
         ]
-    }
-
-    /// What turns `foot`, as it is `placed`, up about its ankle until its toes at `toes` are out of the slope, flat on it
-    /// at most: the clip points them down as it lifts the heel, and the slope tilts that further.
-    fn toes_out(
-        &self,
-        foot: &Foot,
-        placed: Transform3D,
-        toes: Vector3,
-        to_world: Transform3D,
-    ) -> Basis {
-        let points = toes - placed.origin;
-        let n = unit(to_world.basis.inverse() * (Basis::from_quaternion(foot.tilt) * Vector3::UP));
-        let rest = foot.rest_from_ankle;
-        let ahead = unit(foot.ahead - n * foot.ahead.dot(n));
-        let flat = ahead * rest.x.hypot(rest.z) + n * rest.y;
-        let up = arc(unit(points), unit(flat));
-        let part = |share: f32| Basis::from_quaternion(slerp(Quaternion::IDENTITY, up, share));
-        let stands = foot.rest.y * to_world.basis.get_scale().y;
-        let mut share: f32 = 0.0;
-        while share < 1.0 {
-            let at = to_world * (placed.origin + part(share) * points);
-            let tread = self.tread_at(at.x, at.z);
-            let on = tread.unwrap_or_else(|| self.ground_at(at.x, at.z, self.body_y));
-            if at.y >= on + stands {
-                break;
-            }
-            share += 0.2;
-        }
-        part(share.min(1.0))
     }
 
     /// `foot`, its toes at `toes` in the clip: held where they came down, or let go.
@@ -493,7 +494,9 @@ impl FootPlacement {
             want.max(foot.clear - CLEAR_DOWN.max(LOW_DOWN * foot.clear) * delta)
         };
     }
+}
 
+impl Ground<'_> {
     /// The ground under a foot, its ankle and toes there in the clip. No walking surface found (over a wall or a drop)
     /// gives back the height near which it is looked for: no change there.
     fn under(&self, ankle: Vector3, toes: Vector3) -> Under {
@@ -517,7 +520,7 @@ impl FootPlacement {
         let (gx, gz) = (slope(ROUND, 0.0), slope(0.0, ROUND));
         let n = unit(Vector3::new(-gx, 1.0, -gz));
         let tip = tip() - gx * (toes.x - ankle.x) - gz * (toes.z - ankle.z);
-        let low = [ankle, mid, toes].map(|at| low(self.rails.as_slice(), at, LOW_UNDER));
+        let low = [ankle, mid, toes].map(|at| low(self.rails, at, LOW_UNDER));
         // As far from a slope as from the flat, across it: higher over it.
         Under {
             faces: n,
@@ -527,18 +530,48 @@ impl FootPlacement {
         }
     }
 
+    /// What turns `foot`, as it is `placed`, up about its ankle until its toes at `toes` are out of the slope, flat on it
+    /// at most: the clip points them down as it lifts the heel, and the slope tilts that further.
+    fn toes_out(
+        &self,
+        foot: &Foot,
+        placed: Transform3D,
+        toes: Vector3,
+        to_world: Transform3D,
+    ) -> Basis {
+        let points = toes - placed.origin;
+        let n = unit(to_world.basis.inverse() * (Basis::from_quaternion(foot.tilt) * Vector3::UP));
+        let rest = foot.rest_from_ankle;
+        let ahead = unit(foot.ahead - n * foot.ahead.dot(n));
+        let flat = ahead * rest.x.hypot(rest.z) + n * rest.y;
+        let up = arc(unit(points), unit(flat));
+        let part = |share: f32| Basis::from_quaternion(slerp(Quaternion::IDENTITY, up, share));
+        let stands = foot.rest.y * to_world.basis.get_scale().y;
+        let mut share: f32 = 0.0;
+        while share < 1.0 {
+            let at = to_world * (placed.origin + part(share) * points);
+            let tread = self.tread_at(at.x, at.z);
+            let on = tread.unwrap_or_else(|| self.ground_at(at.x, at.z, self.body_y));
+            if at.y >= on + stands {
+                break;
+            }
+            share += 0.2;
+        }
+        part(share.min(1.0))
+    }
+
     fn ground_at(&self, x: f32, z: f32, near: f32) -> f32 {
         match &self.world {
-            Some(world) => world.bind().drawn_ground(x, z, near),
+            Some(world) => world.ground(x, z, near),
             None => self
-                .ground
+                .script
                 .call(&[x.to_variant(), z.to_variant(), near.to_variant()])
                 .to(),
         }
     }
 
     fn tread_at(&self, x: f32, z: f32) -> Option<f32> {
-        self.world.as_ref()?.bind().drawn_tread(x, z, self.body_y)
+        self.world.as_ref()?.tread(x, z, self.body_y)
     }
 }
 
