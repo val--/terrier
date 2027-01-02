@@ -146,16 +146,13 @@ func _fell_mark(material: Material) -> ArrayMesh:
 
 
 ## Squashes a box or wedge of the size of a block, over `block` (a fell order's: standing on
-## its floor), so it ends just above the level cut; hides it when its block is cut away. An order to
-## dig a block of the shown level is a slab on its cut top: a box hid what is dug behind it.
+## its floor), so it ends just above the level cut; hides it when its block is cut away.
 func _fit_under_cut(node: MeshInstance3D, block: Vector3i) -> void:
 	var size: float = node.mesh.get_aabb().size.y
 	var bottom := block.y + (0.0 if node.mesh == _fell_marker else 0.5 - size / 2.0)
 	var top := bottom + size
 	if main._level_cut() and (node.mesh != _fell_marker or block.y != main.sim.view_level()):  # trees stand whole
 		top = minf(top, main.world.cut_height() + CUT_MARGIN)
-		if node.mesh == _marker_mesh and block.y == main.sim.view_level():
-			bottom = top - CUT_MARGIN
 	node.visible = top > bottom
 	node.scale.y = maxf(top - bottom, 0.001) / size
 	node.position.y = (top + bottom) / 2.0
@@ -242,7 +239,7 @@ func _join_marker(marker: MeshInstance3D, block: Vector3i) -> void:
 		step[axis] = 1
 		up |= int(_is_plain(block + step)) << axis
 		down |= int(_is_plain(block - step)) << axis
-	var joined := Color(up, down, 0, 0)
+	var joined := Color(up, down, float(not marker.get_meta("smooth", false)), 0)  # a block to dig shows its sides
 	if not marker.has_meta("joined") or marker.get_meta("joined") != joined:
 		marker.set_meta("joined", joined)
 		_boxes.put(marker)

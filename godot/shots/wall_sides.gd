@@ -1,5 +1,5 @@
 extends RefCounted
-## Shots 132a to 132c (`--wall-sides-only --world=128`, in no other run): on the seed-42 world, 128 across, a cliff at least two levels high looked at cut one level over its
+## Shots 132a to 132e (`--wall-sides-only --world=128`, in no other run): on the seed-42 world, 128 across, a cliff at least two levels high looked at cut one level over its
 ## foot, the game paused. Fails unless the side of each of its blocks gives, with the dig tool, that block on its own level; a click there orders it
 ## and the view goes to its level; from over it again the cancel tool takes the order off by the same side; a drag along the foot orders the row; and the
 ## floor before it is still a floor.
@@ -91,6 +91,16 @@ func run() -> bool:
 	kit.put_aside()
 	await kit.frames(3)
 	await kit.shot("132c_ordered_from_above")
+	kit.key(KEY_PAGEDOWN)
+	await kit.frames(3)
+	for deep in range(1, 5):
+		main.sim.order_dig(foot + _along - _out * deep)
+	main.markers._refresh_markers()
+	await kit.frames(20)
+	await kit.shot("132d_tunnel_ordered")
+	main.rig.turn_view(1)  # from aside: the sides of what is to be dug, through the rock
+	await kit.frames(20)
+	await kit.shot("132e_tunnel_from_aside")
 	return true
 
 

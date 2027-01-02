@@ -503,8 +503,9 @@ func _ladder_and_room() -> bool:
 	await kit.frames(3)
 	for marker in main.get_node("Markers").get_children():
 		var top: float = marker.position.y + marker.scale.y * marker.mesh.size.y / 2.0
-		if marker.scale.y > 0.05 or absf(top - (main.sim.view_level() + 0.3)) > 0.05:
-			return kit.fail("3D tools: the order on %s is not a slab at the low walls' height (top %.2f, scale %.2f)" % [
+		var bottom: float = marker.position.y - marker.scale.y * marker.mesh.size.y / 2.0
+		if absf(bottom - main.sim.view_level()) > 0.05 or absf(top - (main.sim.view_level() + 0.3)) > 0.05:
+			return kit.fail("3D tools: the order on %s is not its whole block, as low as the walls (top %.2f, scale %.2f)" % [
 				marker.get_meta("block"), top, marker.scale.y])
 	await buttons.hud_shot("77g_low_room_orders")
 	# A drag's rectangle lies on the same tops.

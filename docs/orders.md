@@ -135,8 +135,8 @@ PgDn / PgUp and the refusals are the map's own code on that cell (`pick_cell` in
   squash it (`view3d/shaders.rs` `drawn`), and what stands on it or points at it goes by the same rule
   (`walls::Cut`: `drawn_height` and the ray's `raycast`). Ladders of the level and
   trees stand whole, so does a dwarf. (Cut low round the dug cells only, before, the level had two
-  heights, and steps between them.) An order on the shown level is a slab on its block's top
-  (`order_markers.gd` `_fit_under_cut`), and a drag's rectangle lies on the same tops. The floor of a one-cell corridor in sight, measured by `shots/tools_3d.gd`:
+  heights, and steps between them.) An order on the shown level is its whole block: its top, and its sides seen through
+  the rock, fainter (`order_block.gdshader`, `order_markers.gd` `_join_marker`); a slab on the top read as digging the ceiling alone. The floor of a one-cell corridor in sight, measured by `shots/tools_3d.gd`:
 
   | Angle | Full walls | Low walls |
   |---|---|---|

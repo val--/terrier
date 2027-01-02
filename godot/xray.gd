@@ -24,6 +24,24 @@ static var stone_pass := _pass(STONE)
 ## An order marker's top only: its sides lie in the blocks around the ordered one.
 static var order_pass := _pass(ORDER, "tops_only")
 
+## The sides of a block to dig (order_block.gdshader), after its top: main.gd gives it the markers' look.
+static var sides_pass := _sides()
+## An order's box: its top, then its sides.
+static var box_pass := _box()
+
+
+static func _sides() -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://order_block.gdshader")
+	m.render_priority = 1  # after the tops of all of them, which it leaves clear
+	return m
+
+
+static func _box() -> ShaderMaterial:
+	var m := _pass(ORDER, "tops_only")
+	m.next_pass = sides_pass
+	return m
+
 
 ## `only`: "", or the name of the shader's flag that keeps only a part.
 static func _pass(tint: Color, only := "") -> ShaderMaterial:
@@ -58,12 +76,12 @@ static func keep_clear(material: BaseMaterial3D) -> void:
 ## The ground's height over each column (TerrierView.roofs): in the whole world, what it covers stays
 ## hidden; what a tree, a slope or a cliff in front hides shows.
 static func set_roofs(roofs: Texture2D) -> void:
-	for m in [dwarf_pass, ring_pass, stone_pass, order_pass]:
+	for m in [dwarf_pass, ring_pass, stone_pass, order_pass, box_pass, sides_pass]:
 		m.set_shader_parameter("roofs", roofs)
 
 
 ## In level mode, what stands under the shown level's floor (`y`) stays hidden, as everything
 ## under the floor does. -INF: the whole world (set_roofs).
 static func set_floor(y: float) -> void:
-	for m in [dwarf_pass, ring_pass, stone_pass, order_pass]:
+	for m in [dwarf_pass, ring_pass, stone_pass, order_pass, box_pass, sides_pass]:
 		m.set_shader_parameter("floor_y", maxf(y, -1e6))

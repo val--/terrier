@@ -119,6 +119,9 @@ const ORDER_COLOR := XRay.ORDER
 const ORDER_FILL := Color(ORDER_COLOR, 0.13)
 const ORDER_EDGE := Color(ORDER_COLOR, 0.85)
 const ORDER_EDGE_WIDTH := 0.045
+## Its sides seen through the rock (order_block.gdshader).
+const ORDER_SIDE := Color(ORDER_COLOR, 0.2)
+const ORDER_SIDE_EDGE := Color(ORDER_COLOR, 0.55)
 const ORDER_SLOPE := 0.32
 ## A ladder order's ghost ladder (_fit_ghost): the orders' orange made almost white and opaque, so
 ## its rails and rungs read over the order's own box.
@@ -503,7 +506,9 @@ func _ready() -> void:
 	m.next_pass = XRay.order_pass  # seen through terrain (xray.gd); a ramp order's wedge is not
 	var box_material := _edged(preload("res://order_box.gdshader"), ORDER_FILL, ORDER_EDGE, order_box.size)
 	box_material.set_shader_parameter("width", ORDER_EDGE_WIDTH)
-	box_material.next_pass = m.next_pass
+	box_material.next_pass = XRay.box_pass
+	for part: Array in [["fill", ORDER_SIDE], ["edge", ORDER_SIDE_EDGE], ["width", ORDER_EDGE_WIDTH], ["half_size", order_box.size / 2.0]]:
+		XRay.sides_pass.set_shader_parameter(part[0], part[1])
 	order_box.material = box_material
 	markers._draw_boxes(order_box)
 	var glass: StandardMaterial3D = m.duplicate()
